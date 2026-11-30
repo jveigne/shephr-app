@@ -2021,6 +2021,36 @@
   },
   "offers": {
     "learnMore": "Learn more",
+    "trial": {
+      "button": "Activate the Caleb offer for 1 year",
+      "hint": "One free year, in one tap. Once per account.",
+      "activating": "Activating…",
+      "activatedTitle": "Caleb offer activated",
+      "activated": "Caleb offer activated until {{date}}.",
+      "errors": {
+        "TRIAL_ALREADY_USED": "The free year has already been used for this account.",
+        "SUBSCRIPTION_ALREADY_ACTIVE": "The Caleb offer is already active for your account.",
+        "SUBSCRIPTION_CHECKOUT_PENDING": "An activation is already in progress for your account.",
+        "NOT_LEADER": "This offer is reserved for leaders.",
+        "BILLING_OFFER_NOT_FOUND": "This offer is no longer available.",
+        "TOO_MANY_REQUESTS": "Too many attempts. Try again in a minute.",
+        "generic": "Activation is not possible right now. Please try again later."
+      },
+      "nehemie": {
+        "button": "Activate the Nehemiah offer for 1 year — {{city}}",
+        "hint": "One free year for this city, in one tap. Once per city.",
+        "activatedTitle": "Nehemiah offer activated",
+        "activated": "Nehemiah offer activated for {{city}} until {{date}}.",
+        "errors": {
+          "TRIAL_ALREADY_USED": "The free year has already been used for this city.",
+          "SUBSCRIPTION_ALREADY_ACTIVE": "Tracking for this city is already active.",
+          "SUBSCRIPTION_CHECKOUT_PENDING": "An activation is already in progress for this city.",
+          "NOT_LOCALITY_LEADER": "Only a leader of this city can activate it.",
+          "BILLING_LOCALITY_REQUIRED": "Choose the city.",
+          "RESOURCE_NOT_FOUND": "This city cannot be found."
+        }
+      }
+    },
     "caleb": {
       "name": "Caleb offer",
       "subtitle": "Tracking my leadership chain"

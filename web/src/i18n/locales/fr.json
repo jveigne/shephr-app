@@ -521,7 +521,8 @@
       "renewsOn": "Renouvellement le {{date}}",
       "endsOn": "Se termine le {{date}}",
       "grace": "Paiement en échec — accès maintenu jusqu'au {{date}}",
-      "manualUntil": "Activé jusqu'au {{date}}"
+      "manualUntil": "Activé jusqu'au {{date}}",
+      "trialUntil": "Année offerte jusqu'au {{date}} inclus"
     },
     "study": {
       "title": "Le Message de Bertoua · ma hiérarchie",
@@ -2473,7 +2474,9 @@
       "portalFailed": "Impossible d'ouvrir l'espace de gestion",
       "downloadFailed": "Téléchargement impossible",
       "voucher": "Activé par un code (Mobile Money)",
-      "voucherUntil": "jusqu'au {{date}} inclus"
+      "voucherUntil": "jusqu'au {{date}} inclus",
+      "trial": "Année offerte",
+      "trialUntil": "jusqu'au {{date}} inclus"
     },
     "invoice": {
       "date": "Date",
@@ -2515,7 +2518,8 @@
       "VOUCHER_EXPIRED": "La date limite d'utilisation de ce code est passée.",
       "VOUCHER_WRONG_MINISTRY": "Ce code a été émis pour un autre ministère.",
       "BILLING_LOCALITY_REQUIRED": "Choisissez la ville concernée.",
-      "MODULE_EXCLUSION_NOT_FREE": "Seul un module gratuit peut être désactivé pour un ministère."
+      "MODULE_EXCLUSION_NOT_FREE": "Seul un module gratuit peut être désactivé pour un ministère.",
+      "TRIAL_ALREADY_USED": "L'année offerte a déjà été utilisée pour ce compte."
     },
     "plan": {
       "activated": "Le suivi de la ville est activé pour {{city}}.",
@@ -2695,7 +2699,8 @@
       "source": {
         "STRIPE": "Paiement en ligne",
         "MANUEL": "Activation manuelle",
-        "VOUCHER": "Code d'activation"
+        "VOUCHER": "Code d'activation",
+        "ESSAI": "Année offerte"
       },
       "entitled": "Suivi ouvert",
       "notEntitled": "Suivi fermé",
@@ -2706,7 +2711,9 @@
       "manual": "Activé par l'équipe Shephr.",
       "unknownPayer": "un autre responsable",
       "invoices": "Mes factures",
-      "manage": "Gérer l'abonnement"
+      "manage": "Gérer l'abonnement",
+      "trialUntil": "Année offerte jusqu'au {{date}} inclus",
+      "trialBy": "Année offerte activée par {{name}}"
     },
     "unavailable": "Suivi de la ville indisponible",
     "unavailableHint": "Aucun des modules suivis à l'échelle de la ville (Vie d'assemblée, Le Message de Bertoua) n'est activé pour votre ministère.",
@@ -3042,6 +3049,22 @@
         }
       }
     },
-    "footer": "Versets : Louis Segond 1910 · Paiement par carte sécurisé par Stripe · Mobile Money auprès de votre relais"
+    "footer": "Versets : Louis Segond 1910 · Paiement par carte sécurisé par Stripe · Mobile Money auprès de votre relais",
+    "trial": {
+      "title": "Commencez par une année offerte",
+      "button": "Activer l'offre Caleb pour 1 an",
+      "hint": "Une année offerte, sans carte ni code. Une seule fois par compte.",
+      "activating": "Activation…",
+      "activated": "Offre Caleb activée jusqu'au {{date}}.",
+      "nehemie": {
+        "button": "Activer l'offre Néhémie pour 1 an",
+        "hint": "Une année offerte pour {{city}}, sans carte ni code. Une seule fois par ville.",
+        "activated": "Offre Néhémie activée pour {{city}} jusqu'au {{date}}.",
+        "badge": "1 an offert",
+        "errors": {
+          "TRIAL_ALREADY_USED": "L'année offerte a déjà été utilisée pour cette ville."
+        }
+      }
+    }
   }
 }

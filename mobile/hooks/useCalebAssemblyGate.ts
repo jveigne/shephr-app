@@ -3,6 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import { isChainManager } from '@/services/authApi';
 import { ENTITLEMENT_HIERARCHIE_SUIVI, getPersonalEntitlements } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 
 export type LockedAssembly = { id: string; name: string; cityName: string | null };
 
@@ -52,6 +53,10 @@ export function useCalebAssemblyGate(listedIds: string[] | null) {
       void reload();
     }, [reload]),
   );
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis un verrou → relecture sans relancer l'app.
+  useEntitlementsChanged(() => {
+    void reload();
+  });
 
   const lockedLed = useMemo<LockedAssembly[]>(() => {
     if (!eligible || calebOpen === true || listedIds == null || !me) return [];

@@ -28,7 +28,9 @@ import { useContactSettings } from '../services/contactApi';
 import { useHandoffExchange } from '../utils/handoff';
 import { localPriceForPeriod, mobileMoneyMessage, mobileMoneyUrl } from '../utils/mobileMoney';
 import { SOCIAL_SIGN_IN_CONFIGURED } from '../config/oauth';
-import { billingErrMsg, fmtCents } from './Billing';
+import { billingErrMsg, fmtCents, fmtLocalDay } from './Billing';
+import { CalebTrialButton } from '../components/CalebTrialButton';
+import { PlanTrialButton } from '../components/PlanTrialButton';
 import { CurrencyToggle, EurOnlyNote } from '../components/CurrencyToggle';
 import { centsFor, currenciesOf, hasAnnualPrice, priceFor, pricesOf, useCurrencyChoice } from '../utils/currency';
 
@@ -785,6 +787,13 @@ function CalebActions({ publicPlan, username }: { publicPlan: PublicPlan | undef
           <Badge tone="ok" dot>{t('offers.caleb.active')}</Badge>
           <Link to="/hierarchy/vie" style={{ color: 'var(--green-700)', fontWeight: 600, fontSize: 13.5 }}>{t('billing.plan.backToHierarchy')}</Link>
         </div>
+        {/* D-ESS-06 (JP 30/11, contrat 30/11 §9.2 n°3) : année offerte en cours — date de fin incluse ;
+            pas de « Prolonger avec un code » (réservé au VOUCHER). */}
+        {sub?.source === 'ESSAI' && sub.manualEndDate && (
+          <p style={{ margin: 0, color: 'var(--ink-700)', fontSize: 13.5 }}>
+            {t('hierarchy.plan.trialUntil', { date: fmtLocalDay(sub.manualEndDate, i18n.language) })}
+          </p>
+        )}
         {/* §3.6 : un nouveau code prolonge un abonnement VOUCHER (le serveur décide). */}
         {sub?.source === 'VOUCHER' && voucherButton(t('offers.voucher.extend'))}
         {voucherModal}
@@ -806,6 +815,19 @@ function CalebActions({ publicPlan, username }: { publicPlan: PublicPlan | undef
           </Button>
         )}
         {portalM.isError && <p style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{billingErrMsg(portalM.error, t)}</p>}
+      </>
+    );
+  }
+  // D-ESS-01 / 04 (JP 30/11, contrat 30/11 §9.2 n°3) : année offerte disponible (serveur seul,
+  // RG-ESS-06), testée après `entitled`, PENDING et PAST_DUE, avant `canSubscribe` → titre + bouton
+  // d'essai, et RIEN d'autre (ni carte, ni Mobile Money, ni code : un code consommerait l'essai).
+  if (plan?.trialAvailable) {
+    return (
+      <>
+        <h3 style={{ margin: '4px 0 0', paddingTop: 12, borderTop: '1px solid var(--line-soft)', fontSize: 13, textTransform: 'uppercase', letterSpacing: '.06em', color: 'var(--ink-500)' }}>
+          {t('offers.trial.title')}
+        </h3>
+        <CalebTrialButton plan={plan} />
       </>
     );
   }
@@ -945,6 +967,10 @@ function NehemieActions({ publicPlan, username }: { publicPlan: PublicPlan | und
   // SERVEUR (`StudyLocalitySummary.agreement`, tout code du plan — même règle que la caisse, qui
   // refuse la ville en 422) ; plus aucune déduction front depuis `entitled` / `/entitlements`.
   const byAgreement = !!city?.agreement;
+  // D-ESS-10 / 17 (JP 30/11, avenant 02 §8.2 n°4) : année offerte Néhémie disponible pour la ville
+  // choisie (serveur seul, RG-ESS-19) → le bouton d'essai REMPLACE les options de paiement de cette ville
+  // (période, carte, Mobile Money) et « J'ai un code » est masqué (un code consommerait l'essai, RG-ESS-17).
+  const cityTrial = city?.trialAvailable === true;
 
   return (
     <>
@@ -964,11 +990,18 @@ function NehemieActions({ publicPlan, username }: { publicPlan: PublicPlan | und
           options={eligible.map((c) => ({
             id: c.localityId,
             label: c.localityName,
-            meta: c.agreement ? t('offers.nehemie.alreadyActiveAgreement') : c.entitled ? t('offers.nehemie.alreadyActive') : undefined,
+            // D-ESS-10 (JP 30/11, avenant 02 §8.2 n°4) : « 1 an offert » après les métas « Déjà actif ».
+            meta: c.agreement
+              ? t('offers.nehemie.alreadyActiveAgreement')
+              : c.entitled
+                ? t('offers.nehemie.alreadyActive')
+                : c.trialAvailable === true
+                  ? t('offers.trial.nehemie.badge')
+                  : undefined,
           }))}
         />
       </div>
-      {anyAnnual && (
+      {anyAnnual && !cityTrial && (
         <PeriodChoice
           value={period}
           onChange={(p) => {
@@ -1000,6 +1033,13 @@ function NehemieActions({ publicPlan, username }: { publicPlan: PublicPlan | und
           )}
           {portalM.isError && <p style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{billingErrMsg(portalM.error, t)}</p>}
         </>
+      ) : city && cityTrial ? (
+        <>
+          <h3 style={{ margin: '4px 0 0', paddingTop: 12, borderTop: '1px solid var(--line-soft)', fontSize: 13, textTransform: 'uppercase', letterSpacing: '.06em', color: 'var(--ink-500)' }}>
+            {t('offers.trial.title')}
+          </h3>
+          <PlanTrialButton kind="nehemie" available localityId={city.localityId} cityName={city.localityName} />
+        </>
       ) : (
         <>
           {publicPlan && price && (
@@ -1029,9 +1069,11 @@ function NehemieActions({ publicPlan, username }: { publicPlan: PublicPlan | und
           )}
         </>
       )}
-      <Button variant="secondary" iconL={<Icon name="tag" size={14} />} style={{ justifyContent: 'center' }} onClick={() => setVoucherOpen(true)}>
-        {t('offers.voucher.open')}
-      </Button>
+      {!cityTrial && (
+        <Button variant="secondary" iconL={<Icon name="tag" size={14} />} style={{ justifyContent: 'center' }} onClick={() => setVoucherOpen(true)}>
+          {t('offers.voucher.open')}
+        </Button>
+      )}
       <VoucherRedeemModal
         open={voucherOpen}
         onClose={() => setVoucherOpen(false)}

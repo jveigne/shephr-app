@@ -34,6 +34,7 @@ import {
   type UnitMeetingStats,
 } from '@/services/assemblyApi';
 import { cityJournalAccessDenied, studyCityAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import {
   PERIODICITIES,
   buildConsolidatedJournalHtml,
@@ -88,7 +89,8 @@ type Translate = (k: string, o?: any) => string;
  * restent ouverts avec leurs propres verrous (un accord de ministère peut ne couvrir qu'un code).
  * D-ETU-55 : aucune donnée de réponse n'arrive ici, seulement des notes calculées par le serveur.
  * Verrous = `StudyCityLock` (offre Néhémie, texte neutre D-OFF-09, seul lien « En savoir plus »
- * D-OFF-11), jamais un toast, sans aucun paiement (RG-ABO-24, D-ABO-13). Pas d'export Bertoua sur
+ * D-OFF-11 ; depuis D-ESS-16, JP 30/11, bouton « Activer l'offre Néhémie pour 1 an » de la ville
+ * quand le serveur dit l'essai disponible), jamais un toast, sans aucun paiement (RG-ABO-24, D-ABO-13). Pas d'export Bertoua sur
  * l'app (§12.2) ; le journal PDF de la ville réutilise le générateur consolidé de la Hiérarchie.
  * Pas de react-query : useState + useFocusEffect.
  */
@@ -162,6 +164,16 @@ export default function StudyCityScreen() {
       setRefreshing(false);
     }
   };
+
+  // D-ESS-16 (JP 30/11, avenant 02 §8.1) : année offerte Néhémie activée depuis un verrou de la ville →
+  // listes relues, verrou Bertoua levé et onglets remontés (`reloadKey`) — déverrouillage sans relancer
+  // l'app. S'il reste un 403, le verrou revient.
+  useEntitlementsChanged(() => {
+    void loadLocalities().then(() => {
+      setDenied(null);
+      setReloadKey((k) => k + 1);
+    });
+  });
 
   const selected = localities?.find((l) => l.localityId === localityId) ?? null;
 
@@ -278,7 +290,7 @@ export default function StudyCityScreen() {
             shownTab &&
             (isStudyTab ? (
               studyLocked ? (
-                <StudyCityLock />
+                <StudyCityLock localityId={selected.localityId} />
               ) : (
                 <StudyContent
                   key={`${selected.localityId}:${reloadKey}`}
@@ -461,7 +473,7 @@ function JournalTab({
     }, [load]),
   );
 
-  if (locked) return <StudyCityLock />;
+  if (locked) return <StudyCityLock localityId={city.localityId} />;
 
   const current = loaded?.key === dataKey ? loaded : null;
   const rows = current?.rows ?? null;

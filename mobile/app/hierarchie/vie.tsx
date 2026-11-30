@@ -30,6 +30,7 @@ import {
 import { treeUnitIds } from '@/utils/assemblyHierarchyStats';
 import { fetchLeaderHierarchy, type LeaderHierarchyNode, type LeaderHierarchyResponse } from '@/services/leadersApi';
 import { ENTITLEMENT_HIERARCHIE_SUIVI, getPersonalEntitlements } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 
 /**
  * Page 3 de la Hiérarchie, « Vie de mon leadership » — D-HIE-01 / D-HIE-09 / D-HIE-10 (JP 28/10).
@@ -109,6 +110,12 @@ export default function HierarchyLifeScreen() {
   }, [loadTree]);
 
   const lock = useCallback(() => setAccess('locked'), []);
+  // D-ESS-01 (JP 30/11) : année offerte activée depuis le verrou → droit relu et blocs rechargés
+  // (`refreshKey`), sans relancer l'app.
+  useEntitlementsChanged(() => {
+    setRefreshKey((k) => k + 1);
+    void checkAccess();
+  });
   const open = access === 'open';
   const assemblyEnabled = open && isLeader && hasAssembly;
   const asm = useAssemblyHierarchyStats(assemblyEnabled, refreshKey, period);

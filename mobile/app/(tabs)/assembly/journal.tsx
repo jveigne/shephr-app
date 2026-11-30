@@ -13,6 +13,7 @@ import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getMeeting, listMeetings, type MeetingDetail, type MeetingSummary } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { toLocalDate } from '@/utils/format';
 import { notify } from '@/utils/dialogs';
 import { printAndSharePdf } from '@/utils/pdfShare';
@@ -89,6 +90,13 @@ export default function AssemblyJournalScreen() {
       active = false;
     };
   }, [unitId, period.year, reloadKey, t]);
+
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → relecture (un nouveau 403
+  // remet le verrou).
+  useEntitlementsChanged(() => {
+    setLocked(false);
+    setReloadKey((k) => k + 1);
+  });
 
   const yearMeetings = loaded?.year === period.year ? loaded.meetings : null;
   const retry = () => {

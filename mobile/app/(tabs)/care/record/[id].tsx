@@ -21,6 +21,7 @@ import {
   type MemberRecordDetail,
 } from '@/services/memberCareApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { notify } from '@/utils/dialogs';
 import { fmtDateLong } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
@@ -81,6 +82,11 @@ export default function RecordDetailScreen() {
     }
     if (st.status === 'fulfilled') setStatuses(st.value);
   }, [id, t]);
+
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → relecture sans relancer l'app.
+  useEntitlementsChanged(() => {
+    load().catch(() => {});
+  });
 
   useFocusEffect(
     useCallback(() => {

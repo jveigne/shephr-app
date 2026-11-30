@@ -28,6 +28,7 @@ import {
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
 import { useCalebAssemblyGate } from '@/hooks/useCalebAssemblyGate';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { fmtIsoDay, formatChapters } from '@/utils/meetingReport';
 
 type Tab = 'meetings' | 'progress';
@@ -227,6 +228,21 @@ export default function AssemblyIndexScreen() {
       );
     }, [loadMine, t]),
   );
+
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → assemblées de la chaîne et
+  // données relues sans relancer l'app (le gate relit son droit de lui-même).
+  useEntitlementsChanged(() => {
+    void (async () => {
+      try {
+        const list = await loadUnits();
+        const wanted = requestedUnit?.split('|')[0];
+        if (wanted && list.some((u) => u.id === wanted)) setRequestedLocked(false);
+        await Promise.all([loadUnitData(), loadOverview(), loadMine()]);
+      } catch {
+        // la prochaine relecture (focus, tirer pour rafraîchir) affichera l'erreur
+      }
+    })();
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);

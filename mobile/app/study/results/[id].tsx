@@ -40,6 +40,7 @@ import {
   type StudyVerdict,
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied, studyCityAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { fmtPoints, toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
@@ -93,7 +94,8 @@ export default function StudyResultsScreen() {
   const [paperOpen, setPaperOpen] = useState(false);
   const [editing, setEditing] = useState<StudyCopyResult | null>(null);
   // Contrat 27/10 §9.1 : 403 ETUDE_SUIVI → verrou à la place du contenu, jamais un message d'erreur.
-  const [locked, setLocked] = useState<{ canSubscribe: boolean } | null>(null);
+  // D-ESS-16 (JP 30/11) : `nodeId` (la ville du 403) gardé pour proposer son année offerte Néhémie.
+  const [locked, setLocked] = useState<{ canSubscribe: boolean; nodeId: string | null } | null>(null);
   // RG-BER-23 (JP 29/10) : 403 HIERARCHIE_SUIVI reçu sur une écriture de pilotage.
   const [pilotDenied, setPilotDenied] = useState(false);
 
@@ -109,7 +111,7 @@ export default function StudyResultsScreen() {
     } catch (e: any) {
       const denied = studyCityAccessDenied(e);
       if (denied) {
-        setLocked({ canSubscribe: denied.canSubscribe });
+        setLocked({ canSubscribe: denied.canSubscribe, nodeId: denied.nodeId });
         setError(null);
       } else {
         setError(studyErrorMessage(e, t));
@@ -124,6 +126,12 @@ export default function StudyResultsScreen() {
       void load();
     }, [load]),
   );
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou de pilotage → résultats relus
+  // (`canPilot` du serveur lève `pilotDenied`) sans relancer l'app. D-ESS-16 (JP 30/11) : idem pour
+  // l'année offerte Néhémie activée depuis le verrou ETUDE_SUIVI.
+  useEntitlementsChanged(() => {
+    void load();
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -208,7 +216,7 @@ export default function StudyResultsScreen() {
       <ScreenShell withTabBar={false}>
         {header}
         <Text style={styles.kicker}>{t('study.results.kicker')}</Text>
-        <StudyCityLock />
+        <StudyCityLock localityId={locked.nodeId} />
       </ScreenShell>
     );
   }

@@ -80,6 +80,14 @@ export interface EntitlementsResponse {
   subscriptions: LocalityPlanSubscription[];
   /** Offres de plan actives — renseigné seulement si `canSubscribe` (web seulement). */
   plans: PlanOffer[];
+  /**
+   * D-ESS-10 / RG-ESS-19 (JP 30/11, avenant 02) — l'essai Néhémie d'un an peut être activé MAINTENANT par
+   * l'appelant sur la ville de ce nœud (calcul SERVEUR seul, sans effet de bord ; faux au-dessus d'une ville,
+   * pour le superAdmin, une ville déjà ouverte, sous accord ou ayant déjà eu Néhémie). Absent = false.
+   */
+  trialAvailable: boolean;
+  /** Fin prévue (incluse, Europe/Paris, `AAAA-MM-JJ`) si `trialAvailable`, sinon null — affichage seulement. */
+  trialEndDate: string | null;
 }
 
 /** §4.2 — `GET /api/church/entitlements?nodeId=` (tout compte connecté). */
@@ -95,6 +103,8 @@ export async function getEntitlements(nodeId: string): Promise<EntitlementsRespo
     canSubscribe: !!data?.canSubscribe,
     subscriptions: data?.subscriptions ?? [],
     plans: data?.plans ?? [],
+    trialAvailable: data?.trialAvailable === true,
+    trialEndDate: data?.trialEndDate ?? null,
   };
 }
 
@@ -136,6 +146,8 @@ export function studyCityAccessDenied(err: unknown): ModuleAccessDeniedDetails |
 export const ENTITLEMENT_HIERARCHIE_SUIVI = 'HIERARCHIE_SUIVI';
 /** Plan personnel « Suivi de ma hiérarchie » (offre `dirigeant-hierarchie`, mensuel ou annuel — D-MKT-03, JP 28/10). */
 export const PLAN_DIRIGEANT_HIERARCHIE = 'DIRIGEANT_HIERARCHIE';
+/** D-ESS-10 (JP 30/11) — `planCode` de l'offre Néhémie (plan de VILLE), miroir d'`EntitlementService.PLAN_EGLISE_VILLE`. */
+export const PLAN_EGLISE_VILLE = 'EGLISE_VILLE';
 
 /** Mirrors com.excellence.back.subscription.entitlement.EntitlementDtos.PersonalPlanSubscription */
 export interface PersonalPlanSubscription {
@@ -173,6 +185,17 @@ export interface PersonalPlan {
   localPriceLabel?: string | null;
   /** D-CUR-02 (JP 28/10) — prix par devise, WEB SEULEMENT (cf. `PlanOffer.prices`). */
   prices?: PlanPrice[];
+  /**
+   * D-ESS-01..03 (JP 30/11, lot « ESS ») — l'appelant peut activer l'année offerte de ce plan (Caleb
+   * seulement ; toujours faux pour un autre plan). Calculé par le SERVEUR seul (RG-ESS-06), jamais
+   * recalculé ici. Lecture tolérante : absent d'un serveur antérieur = `false`.
+   */
+  trialAvailable: boolean;
+  /**
+   * D-ESS-01 (JP 30/11) — date de fin (incluse, `AAAA-MM-JJ`) qu'aurait l'essai activé maintenant si
+   * `trialAvailable`, sinon `null` ; affichage seulement (la date qui fait foi est celle de l'activation).
+   */
+  trialEndDate: string | null;
 }
 
 /** Mirrors com.excellence.back.subscription.entitlement.EntitlementDtos.PersonalEntitlements */
@@ -185,7 +208,13 @@ export interface PersonalEntitlements {
 /** `GET /api/church/entitlements/personal` (tout compte connecté). */
 export async function getPersonalEntitlements(): Promise<PersonalEntitlements> {
   const { data } = await apiClient.get<PersonalEntitlements>('/api/church/entitlements/personal');
-  return { codes: data?.codes ?? [], plans: data?.plans ?? [] };
+  // D-ESS-01 (JP 30/11) : lecture tolérante des champs d'essai (absents d'un serveur antérieur).
+  const plans = (data?.plans ?? []).map((p) => ({
+    ...p,
+    trialAvailable: !!p.trialAvailable,
+    trialEndDate: p.trialEndDate ?? null,
+  }));
+  return { codes: data?.codes ?? [], plans };
 }
 
 /** Raccourci : 403 `MODULE_ACCESS_DENIED` sur `HIERARCHIE_SUIVI` (suivi de la hiérarchie), sinon null. */

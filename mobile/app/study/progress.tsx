@@ -7,6 +7,7 @@ import Card from '@/components/Card';
 import Label from '@/components/Label';
 import ErrorBanner from '@/components/ErrorBanner';
 import StudyCityLock from '@/components/StudyCityLock';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { StudyCopySheet, StudyLanguagePill, studyLanguagesToMark } from '@/components/StudyQuestionList';
 import { colors, fonts, radii } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -71,7 +72,8 @@ export default function StudyProgressScreen() {
   const [copy, setCopy] = useState<StudyCopyDetail | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   // Contrat 27/10 §9.1 : 403 ETUDE_SUIVI → verrou à la place du contenu, jamais un message d'erreur.
-  const [locked, setLocked] = useState<{ canSubscribe: boolean } | null>(null);
+  // D-ESS-16 (JP 30/11) : `nodeId` (la ville du 403) gardé pour proposer son année offerte Néhémie.
+  const [locked, setLocked] = useState<{ canSubscribe: boolean; nodeId: string | null } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -82,7 +84,7 @@ export default function StudyProgressScreen() {
     } catch (e: any) {
       const denied = studyCityAccessDenied(e);
       if (denied) {
-        setLocked({ canSubscribe: denied.canSubscribe });
+        setLocked({ canSubscribe: denied.canSubscribe, nodeId: denied.nodeId });
         setError(null);
       } else {
         setError(studyErrorMessage(e, t));
@@ -97,6 +99,11 @@ export default function StudyProgressScreen() {
       void load();
     }, [load]),
   );
+  // D-ESS-16 (JP 30/11, avenant 02 §8.1) : année offerte Néhémie activée depuis le verrou → relu sans
+  // relancer l'app.
+  useEntitlementsChanged(() => {
+    void load();
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -149,7 +156,7 @@ export default function StudyProgressScreen() {
           <ActivityIndicator color={colors.moss} />
         </View>
       ) : locked ? (
-        <StudyCityLock />
+        <StudyCityLock localityId={locked.nodeId} />
       ) : unitId ? (
         unit && <UnitView unit={unit} refLanguage={refLanguage} />
       ) : (

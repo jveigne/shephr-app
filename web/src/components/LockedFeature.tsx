@@ -20,6 +20,8 @@ import { checkout, openBillingPortal, previewPromo, type BillingCurrency, type B
 import { billingErrMsg, fmtCents, fmtDay } from '../pages/Billing';
 import { LocalPriceLine, VoucherRedeemModal } from './VoucherRedeemModal';
 import { CurrencyToggle, EurOnlyNote } from './CurrencyToggle';
+import { CalebTrialButton } from './CalebTrialButton';
+import { PlanTrialButton } from './PlanTrialButton';
 import { centsFor, currenciesOf, hasAnnualPrice, priceFor, pricesOf, useCurrencyChoice } from '../utils/currency';
 
 // ---------------------------------------------------------------------------------------------
@@ -214,6 +216,14 @@ function LockActions({ localityId, fallbackCanSubscribe }: { localityId: string;
   const pastDue = subs.find((s) => s.status === 'PAST_DUE' && !s.entitled);
   const other = subs.find((s) => s.status !== 'PENDING' && s.status !== 'EXPIRED' && !s.entitled && s !== pastDue);
 
+  // D-ESS-10 / 17 (JP 30/11, avenant 02 §8.2 n°1) : année offerte Néhémie disponible pour CETTE ville
+  // (serveur seul, RG-ESS-19) → SEULEMENT le bouton d'essai (+ « Voir les offres » du parent) : ni caisse,
+  // ni Mobile Money, ni « J'ai un code » (un code consommerait l'essai, RG-ESS-17). `trialAvailable` est
+  // faux par construction sur une caisse en cours, un impayé, un accord ou un abonnement d'un autre : les
+  // branches ci-dessous s'appliquent alors telles quelles (D-ESS-15).
+  if (ent?.trialAvailable) {
+    return <PlanTrialButton kind="nehemie" available localityId={localityId} cityName={ent.localityName} />;
+  }
   if (pending) {
     return <p style={{ margin: 0, color: 'var(--ink-700)', fontSize: 14 }}>{t('cityStudy.lock.pending')}</p>;
   }
@@ -521,6 +531,13 @@ function PersonalLockActions({ plan }: { plan: PersonalPlan | null }) {
   }, [chosen]);
 
   const sub = plan?.subscription ?? null;
+  // D-ESS-01 / 04 (JP 30/11, contrat 30/11 §9.2 n°1) : année offerte disponible (serveur seul,
+  // RG-ESS-06) → SEULEMENT le bouton d'essai (+ « Voir les offres » du parent) : ni devise, période,
+  // prix, caisse, Mobile Money ni « J'ai un code » — ils feraient payer ce qui est offert, et un code
+  // consommerait l'essai. Essai déjà utilisé ou terminé : `trialAvailable = false`, verrou actuel (D-ESS-05).
+  if (plan?.trialAvailable) {
+    return <CalebTrialButton plan={plan} />;
+  }
   if (sub?.status === 'PENDING') {
     return <p style={{ margin: 0, color: 'var(--ink-700)', fontSize: 14 }}>{t('hierarchy.lock.pending')}</p>;
   }
@@ -619,13 +636,16 @@ export function HierarchySubscriptionStatus({ plan }: { plan: PersonalPlan | nul
   if (!plan || !plan.entitled || !sub) return null;
   // D-OFF-08 (JP 27/10) : un VOUCHER suit les règles d'un MANUEL (date de fin, aucun portail Stripe).
   const voucher = sub.source === 'VOUCHER';
-  const manual = sub.source === 'MANUEL' || voucher;
+  // D-ESS-06 (JP 30/11, contrat 30/11 §9.2 n°4) : l'année offerte (`ESSAI`) est traitée comme un MANUEL
+  // (date de fin incluse, aucun portail) ; échéance « Année offerte jusqu'au … », sans période.
+  const trial = sub.source === 'ESSAI';
+  const manual = sub.source === 'MANUEL' || voucher || trial;
   const portal = !manual && sub.status !== 'PENDING' && sub.status !== 'EXPIRED';
 
   let due: string | null = null;
   if (manual && sub.manualEndDate) {
     const [y, m, d] = sub.manualEndDate.slice(0, 10).split('-').map(Number);
-    due = t('hierarchy.plan.manualUntil', {
+    due = t(trial ? 'hierarchy.plan.trialUntil' : 'hierarchy.plan.manualUntil', {
       date: new Date(y, m - 1, d).toLocaleDateString(lang.startsWith('en') ? 'en-GB' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }),
     });
   } else if (sub.cancelAtPeriodEnd || sub.status === 'CANCELED') due = t('hierarchy.plan.endsOn', { date: fmtDay(sub.currentPeriodEnd, lang) });
@@ -637,7 +657,7 @@ export function HierarchySubscriptionStatus({ plan }: { plan: PersonalPlan | nul
       <Icon name="check" size={15} style={{ color: 'var(--ok)' }} />
       <strong style={{ fontSize: 13.5 }}>{plan.offerName}</strong>
       {/* D-MKT-03 (JP 28/10, RG-MKT-30) : formule de l'abonnement (mensuelle ou annuelle). */}
-      {sub.billingPeriod && <span style={{ fontSize: 13, color: 'var(--ink-700)' }}>{t(`cityStudy.lock.periods.${sub.billingPeriod}`)}</span>}
+      {sub.billingPeriod && !trial && <span style={{ fontSize: 13, color: 'var(--ink-700)' }}>{t(`cityStudy.lock.periods.${sub.billingPeriod}`)}</span>}
       <Badge tone={sub.status === 'PAST_DUE' ? 'err' : sub.status === 'ACTIVE' ? 'ok' : 'gray'} dot>{t(`billing.status.${sub.status}`)}</Badge>
       {due && <span style={{ fontSize: 13, color: sub.status === 'PAST_DUE' ? 'var(--err)' : 'var(--ink-700)' }}>{due}</span>}
       {portalM.isError && <span style={{ color: 'var(--err)', fontSize: 13 }}>{billingErrMsg(portalM.error, t)}</span>}
@@ -741,6 +761,9 @@ export function HierarchyLockedCompact({
     if (denied && entitled) void qc.invalidateQueries({ queryKey: ['entitlements', 'personal'] });
   }, [denied, entitled, qc]);
   const subscribable = canSubscribe ?? plan?.canSubscribe ?? false;
+  // D-ESS-01 / 04 (JP 30/11, contrat 30/11 §9.2 n°2) : année offerte disponible (serveur seul) → le bouton
+  // d'essai À LA PLACE de « Découvrir l'offre Caleb », avec le lien « En savoir plus » à côté.
+  const trial = !!plan?.trialAvailable;
   if (personalQ.isLoading) return null;
   if (entitled && !denied) {
     if (hideWhenEntitled) return null;
@@ -775,16 +798,26 @@ export function HierarchyLockedCompact({
                 : 'hierarchy.lock.compactAssembly',
           )}
         </div>
-        {!subscribable && (
+        {!subscribable && !trial && (
           <div style={{ fontSize: 13, color: 'var(--ink-500)', marginTop: 6 }}>{t('hierarchy.lock.askShephr')}</div>
         )}
       </div>
+      {trial && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', alignSelf: 'center' }}>
+          <CalebTrialButton plan={plan} size="sm" />
+          <Link to="/offres?offer=caleb" style={{ color: 'var(--green-700)', fontWeight: 600, fontSize: 13 }}>
+            {t('hierarchy.lock.learnMore')}
+          </Link>
+        </div>
+      )}
       {/* W-02 (plan 05 §10.2, JP 29/10) : tous les verrous compacts Caleb renvoient vers la carte de
           l'offre (/offres?offer=caleb, qui porte la caisse) — plus vers /hierarchy ; sans droit de
           souscrire, texte neutre ci-dessus + « En savoir plus » vers la même carte. */}
-      <Link to="/offres?offer=caleb" className="btn secondary sm" style={{ alignSelf: 'center' }}>
-        {subscribable ? t('hierarchy.lock.discoverCaleb') : t('hierarchy.lock.learnMore')}
-      </Link>
+      {!trial && (
+        <Link to="/offres?offer=caleb" className="btn secondary sm" style={{ alignSelf: 'center' }}>
+          {subscribable ? t('hierarchy.lock.discoverCaleb') : t('hierarchy.lock.learnMore')}
+        </Link>
+      )}
     </div>
   );
 }

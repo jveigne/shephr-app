@@ -15,13 +15,21 @@ import { useLanguage } from '@/contexts/LanguageContext';
  * d'un abonnement ou d'un paiement (l'ancien `study.city.lock.webOnly` est supprimé).
  * D-OFF-11 (JP 27/10) : lien « En savoir plus » vers `/offres?offer=nehemie`, porté par
  * `FeatureLock` — aucun prix, aucun bouton « S'abonner », aucun champ de code.
+ *
+ * <p>D-ESS-16 (JP 30/11, avenant `30_11_2026/02_Avenant_Essai_Nehemie_Josue.md` §8.1) : avec
+ * `localityId` (la ville verrouillée), le verrou propose au-dessus de « En savoir plus » le bouton
+ * « Activer l'offre Néhémie pour 1 an — {ville} » quand le serveur dit l'essai disponible
+ * (`GET /entitlements?nodeId=` › `trialAvailable`) — compact compris (l'app n'a pas d'autre chemin).
+ * Toujours AUCUN prix. Coordinateur : bouton Josué en premier [J], après la fusion de `feat/conf-pays`
+ * (garder alors `offer = isNationalCoordinator(me) ? 'national' : 'nehemie'`, avenant 02 §0 n°4).
  */
-export default function StudyCityLock({ compact }: { compact?: boolean }) {
+export default function StudyCityLock({ compact, localityId }: { compact?: boolean; localityId?: string | null }) {
   const { t } = useLanguage();
   return (
     <FeatureLock
       compact={compact}
       offer="nehemie"
+      localityId={localityId}
       title={t('study.city.lock.title')}
       body={t('study.city.lock.notActivated')}
     />

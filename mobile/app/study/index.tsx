@@ -47,6 +47,7 @@ import {
   type StudyUnitForAssembly,
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { readLeaderUnit, writeLeaderUnit } from '@/services/studyLeaderUnit';
 import { toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
@@ -184,6 +185,11 @@ export default function StudyHomeScreen() {
       void load();
     }, [load]),
   );
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou de pilotage → `/study/me` relu
+  // (`canPilot`) sans relancer l'app.
+  useEntitlementsChanged(() => {
+    void load();
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);

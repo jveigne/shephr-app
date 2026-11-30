@@ -18,6 +18,7 @@ import {
   type StatsTotals,
 } from '@/services/eventsApi';
 import { cityEventsAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { eventActionMessage, eventErrorCode } from '@/utils/eventErrors';
 import { counterParts, fmtMonth, isEnglishLang, typeLabel } from '@/utils/events';
 import { notify } from '@/utils/dialogs';
@@ -103,6 +104,11 @@ export default function EventStatsDrill({
   const [error, setError] = useState<{ message: string; noPerimeter: boolean } | null>(null);
   /** D-OFF-12 : nœud (`level|id`, vide = racine) refusé par un 403 EVENEMENTS_SUIVI. */
   const [lockedNode, setLockedNode] = useState<string | null>(null);
+  /** D-ESS-16 (JP 30/11) : ville du dernier 403 EVENEMENTS_SUIVI (`details.nodeId`), pour son année offerte. */
+  const [lockedCity, setLockedCity] = useState<string | null>(null);
+  /** D-ESS-16 (JP 30/11) : incrémenté quand les droits changent (essai activé) — relit le niveau courant. */
+  const [rightsKey, setRightsKey] = useState(0);
+  useEntitlementsChanged(() => setRightsKey((k) => k + 1));
   const [retrying, setRetrying] = useState(false);
   /** Seule la dernière requête partie a le droit d'écrire : la descente peut aller plus vite que le réseau. */
   const lastRequest = useRef(0);
@@ -115,7 +121,7 @@ export default function EventStatsDrill({
   // « En cours » se DÉDUIT de la requête attendue et de la dernière réponse reçue, plutôt que
   // d'être posé au départ de l'effet (setState synchrone dans un effet, cf. react-hooks).
   const nodeKey = `${level ?? ''}|${id ?? ''}`;
-  const requestKey = `${from}|${to}|${nodeKey}#${refreshKey}`;
+  const requestKey = `${from}|${to}|${nodeKey}#${refreshKey}.${rightsKey}`;
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const loading = settledKey !== requestKey || retrying;
 
@@ -143,9 +149,11 @@ export default function EventStatsDrill({
           (e) => {
             if (!latest()) return;
             // D-OFF-12 : l'intérieur d'une ville sans l'offre Néhémie → verrou, pas une erreur.
-            if (cityEventsAccessDenied(e)) {
+            const denied = cityEventsAccessDenied(e);
+            if (denied) {
               setError(null);
               setLockedNode(`${level ?? ''}|${id ?? ''}`);
+              setLockedCity(denied.nodeId);
               return;
             }
             const code = eventErrorCode(e);
@@ -185,13 +193,17 @@ export default function EventStatsDrill({
     setPath((p) => [...p, { level: c.level, id: c.id, name: c.name ?? t(`events.levels.${c.level}`) }]);
 
   const locked = lockedNode === nodeKey;
+  // D-ESS-16 (JP 30/11, avenant 02 §8.1) : ville proposée à l'année offerte Néhémie dans le verrou — celle
+  // du 403 (`details.nodeId`), à défaut l'ancre quand c'est une ville ; aucune sinon (verrou inchangé).
+  const anchorCity = anchorLevel === 'LOCALITY' ? (anchorId ?? null) : null;
+  const deniedCity = lockedCity ?? anchorCity;
 
   // Racine pas encore lue : rien à descendre, pas de fil d'Ariane.
   if (!root) {
     if (loading) {
       return <ActivityIndicator color={colors.moss} style={{ marginTop: 40 }} />;
     }
-    if (locked) return <StudyCityLock />;
+    if (locked) return <StudyCityLock localityId={deniedCity} />;
     if (error?.noPerimeter) {
       return (
         <Card variant="paper2" style={styles.emptyCard}>
@@ -241,9 +253,11 @@ export default function EventStatsDrill({
       </View>
 
       {!!error && !loading && <ErrorBanner message={error.message} onRetry={retry} />}
-      {locked && !loading && <StudyCityLock />}
+      {locked && !loading && <StudyCityLock localityId={deniedCity} />}
 
-      {shown && <StatsBody stats={shown} here={here} dimmed={loading} onOpen={open} />}
+      {shown && (
+        <StatsBody stats={shown} here={here} dimmed={loading} onOpen={open} fallbackCity={anchorCity} />
+      )}
     </View>
   );
 }
@@ -253,8 +267,11 @@ function StatsBody({
   here,
   dimmed,
   onOpen,
+  fallbackCity,
 }: {
   stats: EventStatsResponse;
+  /** D-ESS-16 (JP 30/11) — ville de l'ancre, si la portée affichée n'est pas une ville. */
+  fallbackCity?: string | null;
   /** Nom du niveau affiché (ligne « dont N rattachées directement à … »). */
   here: string;
   dimmed: boolean;
@@ -296,7 +313,8 @@ function StatsBody({
           <View style={styles.sectionRow}>
             <Text style={styles.sectionTitle}>{t('events.stats.byLevel.UNIT')}</Text>
           </View>
-          <StudyCityLock compact />
+          {/* D-ESS-16 (JP 30/11) : `childrenLocked` n'arrive que sous une ville — c'est elle qui s'ouvre. */}
+          <StudyCityLock compact localityId={stats.scope.level === 'LOCALITY' ? stats.scope.id : fallbackCity} />
         </>
       )}
 

@@ -9,6 +9,8 @@ import { apiClient } from '@/services/apiClient';
 // (offres et prix) de `EntitlementsResponse` — ne pas les « compléter ».
 
 export const ENTITLEMENT_ETUDE_SUIVI = 'ETUDE_SUIVI';
+/** Plan de ville de l'offre Néhémie (D-ABO-16) — essai d'un an une fois par ville (D-ESS-10, JP 30/11). */
+export const PLAN_EGLISE_VILLE = 'EGLISE_VILLE';
 
 // D-OFF-10 (JP 27/10) : l'écran « Mes factures » et `services/billingApi.ts` sont retirés de l'app ;
 // les trois énumérations de facturation lues par les droits (état d'un abonnement de plan, sans
@@ -18,8 +20,11 @@ export type BillingSubscriptionStatus = 'PENDING' | 'ACTIVE' | 'PAST_DUE' | 'CAN
 /**
  * D-ABO-19 (JP 27/10) — origine d'un abonnement : caisse Stripe, activation manuelle du SUPER_ADMIN
  * ou, depuis D-OFF-08 (JP 27/10), code voucher saisi sur le web (jamais dans l'app).
+ * D-ESS-06 (JP 30/11) : `ESSAI` — année offerte de l'offre Caleb, activée en un clic (règles d'un
+ * MANUEL, sans prix ; contrat `30_11_2026/01_Contrat_Essai_Caleb.md` §8.2) ; depuis D-ESS-14 (JP 30/11,
+ * avenant 02) aussi l'année offerte de l'offre Néhémie d'une ville.
  */
-export type BillingSource = 'STRIPE' | 'MANUEL' | 'VOUCHER';
+export type BillingSource = 'STRIPE' | 'MANUEL' | 'VOUCHER' | 'ESSAI';
 /** D-ABO-18 (JP 27/10) — ANNUAL possible pour un plan à prix annuel (D-ABO-03 levée pour les plans). */
 export type BillingPeriod = 'MONTHLY' | 'ANNUAL';
 
@@ -63,6 +68,14 @@ export interface EntitlementsResponse {
   canSubscribe: boolean;
   /** Renseigné seulement pour un lecteur de la ville (D-ABO-21), sinon []. */
   subscriptions: LocalityPlanSubscription[];
+  /**
+   * D-ESS-10 / RG-ESS-19 (JP 30/11, avenant `30_11_2026/02_Avenant_Essai_Nehemie_Josue.md` §5.2) —
+   * l'année offerte de l'offre Néhémie peut être activée maintenant par l'appelant sur la ville du nœud
+   * (calcul du SERVEUR seul). Absent d'un serveur antérieur = faux.
+   */
+  trialAvailable: boolean;
+  /** D-ESS-10 (JP 30/11) — fin qu'aurait l'essai activé maintenant (`YYYY-MM-DD`, affichage seul), sinon null. */
+  trialEndDate: string | null;
 }
 
 /** §4.2 — `GET /api/church/entitlements?nodeId=` (tout compte connecté). */
@@ -77,6 +90,9 @@ export async function getEntitlements(nodeId: string): Promise<EntitlementsRespo
     codes: data?.codes ?? [],
     canSubscribe: !!data?.canSubscribe,
     subscriptions: data?.subscriptions ?? [],
+    // D-ESS-10 (JP 30/11) : lecture tolérante (serveur antérieur à l'avenant 02 → pas d'essai).
+    trialAvailable: !!(data as any)?.trialAvailable,
+    trialEndDate: (data as any)?.trialEndDate ?? null,
   };
 }
 
@@ -140,6 +156,8 @@ export function cityEventsAccessDenied(err: unknown): ModuleAccessDeniedDetails 
 // ---------------------------------------------------------------------------------------------
 
 export const ENTITLEMENT_HIERARCHIE_SUIVI = 'HIERARCHIE_SUIVI';
+/** Plan personnel de l'offre Caleb (D-ABO-35) — essai d'un an (D-ESS-01, JP 30/11). */
+export const PLAN_DIRIGEANT_HIERARCHIE = 'DIRIGEANT_HIERARCHIE';
 
 /** Mirrors com.excellence.back.subscription.entitlement.EntitlementDtos.PersonalPlanSubscription */
 export interface PersonalPlanSubscription {
@@ -165,6 +183,13 @@ export interface PersonalPlan {
   /** Sans usage sur l'app : aucun parcours d'achat (D-ABO-13), le verrou garde un texte neutre. */
   canSubscribe: boolean;
   subscription: PersonalPlanSubscription | null;
+  /**
+   * D-ESS-01 / RG-ESS-06 (JP 30/11) — l'année offerte de l'offre Caleb peut être activée maintenant
+   * (calcul du SERVEUR seul ; toujours faux pour un autre plan). Absent d'un serveur antérieur = faux.
+   */
+  trialAvailable: boolean;
+  /** D-ESS-01 (JP 30/11) — fin qu'aurait l'essai activé maintenant (`YYYY-MM-DD`, affichage seul), sinon null. */
+  trialEndDate: string | null;
 }
 
 /** Mirrors com.excellence.back.subscription.entitlement.EntitlementDtos.PersonalEntitlements */
@@ -186,6 +211,9 @@ export async function getPersonalEntitlements(): Promise<PersonalEntitlements> {
       entitled: !!p.entitled,
       canSubscribe: !!p.canSubscribe,
       subscription: p.subscription ?? null,
+      // D-ESS-01 (JP 30/11) : lecture tolérante (serveur antérieur au lot ESS → pas d'essai).
+      trialAvailable: !!p.trialAvailable,
+      trialEndDate: p.trialEndDate ?? null,
     })),
   };
 }

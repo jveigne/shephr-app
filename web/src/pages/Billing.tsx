@@ -46,7 +46,7 @@ export function fmtCents(cents: number, currency: string, lang: string): string 
 }
 
 /** Date `AAAA-MM-JJ` (fin incluse, Europe/Paris) affichée telle quelle, sans décalage UTC. */
-function fmtLocalDay(iso: string, lang: string): string {
+export function fmtLocalDay(iso: string, lang: string): string {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   if (!y || !m || !d) return fmtDay(iso, lang);
   return new Date(y, m - 1, d).toLocaleDateString(lang.startsWith('en') ? 'en-GB' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -417,8 +417,14 @@ function SubscriptionCard({
   // P-07 (JP 27/10, plan 05) : un abonnement VOUCHER (code d'activation, D-OFF-08) est affiché — statut
   // et date de fin — mais SANS facture ni portail Stripe (aucun client Stripe derrière).
   const voucher = sub.source === 'VOUCHER';
+  // D-ESS-06 (JP 30/11, contrat 30/11 §9.2 n°5) : l'année offerte Caleb (`ESSAI`) est affichée comme un
+  // VOUCHER — statut et date de fin incluse — SANS prix (0), portail, facture, échéance ni résiliation.
+  // D-ESS-14 (JP 30/11, avenant 02 §8.2 n°7) : idem pour l'année offerte Néhémie d'une VILLE, listée à son
+  // activateur et titrée « {offerName} — {localityName} » comme tout plan de ville (aucun code de plus).
+  const trial = sub.source === 'ESSAI';
+  const offStripe = voucher || trial;
   // §4.4 : pas de client Stripe tant que PENDING / EXPIRED (422 BILLING_PORTAL_UNAVAILABLE).
-  const portal = !voucher && sub.source !== 'MANUEL' && sub.status !== 'PENDING' && sub.status !== 'EXPIRED';
+  const portal = !offStripe && sub.source !== 'MANUEL' && sub.status !== 'PENDING' && sub.status !== 'EXPIRED';
   const voucherEnd = sub.manualEndDate ?? sub.currentPeriodEnd;
   return (
     <div style={{ ...cardStyle, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -431,7 +437,12 @@ function SubscriptionCard({
           <StatusBadgeOf status={sub.status} />
         </div>
         <div style={{ color: 'var(--ink-500)', fontSize: 12.5, fontFamily: 'var(--font-mono)' }}>{sub.reference}</div>
-        {voucher ? (
+        {trial ? (
+          <div style={{ color: 'var(--ink-600)', fontSize: 13 }}>
+            {t('billing.mine.trial')}
+            {voucherEnd && <> · {t('billing.mine.trialUntil', { date: fmtLocalDay(voucherEnd, lang) })}</>}
+          </div>
+        ) : voucher ? (
           <div style={{ color: 'var(--ink-600)', fontSize: 13 }}>
             {t('billing.mine.voucher')}
             {voucherEnd && <> · {t('billing.mine.voucherUntil', { date: fmtLocalDay(voucherEnd, lang) })}</>}
@@ -470,12 +481,12 @@ function SubscriptionCard({
             </Link>
           </div>
         )}
-        {voucher ? null : sub.cancelAtPeriodEnd && sub.status !== 'CANCELED' ? (
+        {offStripe ? null : sub.cancelAtPeriodEnd && sub.status !== 'CANCELED' ? (
           <div style={{ color: 'var(--warn)', fontSize: 13 }}>{t('billing.mine.cancelRequested', { date: fmtDay(sub.currentPeriodEnd, lang) })}</div>
         ) : sub.currentPeriodEnd && (sub.status === 'ACTIVE' || sub.status === 'PAST_DUE') ? (
           <div style={{ color: 'var(--ink-600)', fontSize: 13 }}>{t('billing.mine.nextDue', { date: fmtDay(sub.currentPeriodEnd, lang) })}</div>
         ) : null}
-        {sub.status === 'CANCELED' && sub.canceledAt && (
+        {!trial && sub.status === 'CANCELED' && sub.canceledAt && (
           <div style={{ color: 'var(--ink-600)', fontSize: 13 }}>{t('billing.mine.canceledOn', { date: fmtDay(sub.canceledAt, lang) })}</div>
         )}
         {sub.status === 'PAST_DUE' && <div style={{ color: 'var(--err)', fontSize: 13 }}>{t('billing.mine.pastDueHint')}</div>}

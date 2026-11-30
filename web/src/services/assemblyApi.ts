@@ -368,6 +368,11 @@ export interface AssemblyLocality {
   entitled: boolean;
   /** RG-ABO-22 — le compte peut souscrire pour cette ville (web seulement). */
   canSubscribe: boolean;
+  /**
+   * D-ESS-10 / RG-ESS-19 (JP 30/11, avenant 02) — l'essai Néhémie d'un an peut être activé sur cette ville
+   * par l'appelant (serveur seul ; même valeur dans `/study/localities` et `/assembly/localities`). Absent = false.
+   */
+  trialAvailable?: boolean;
 }
 
 /** Villes visibles du compte pour le journal de ville (D-ABO-21) ; vide pour un membre ou un dirigeant d'unité. */
@@ -987,6 +992,11 @@ export interface StudyLocalitySummary {
    * (422 `SUBSCRIPTION_ALREADY_ACTIVE`). Jamais déduit côté front. Toujours false pour le superAdmin.
    */
   agreement: boolean;
+  /**
+   * D-ESS-10 / RG-ESS-19 (JP 30/11, avenant 02) — l'essai Néhémie d'un an peut être activé sur cette ville
+   * par l'appelant (serveur seul ; même valeur dans `/study/localities` et `/assembly/localities`). Absent = false.
+   */
+  trialAvailable?: boolean;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyLocalityLesson */

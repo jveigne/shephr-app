@@ -31,6 +31,7 @@ import {
   type TeachingPart,
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { fmtIsoDay, type MeetingReportInput } from '@/utils/meetingReport';
 
 /** Parties portées par des chapitres (module désactivé reconstitué à partir d'un CR), dans l'ordre. */
@@ -99,6 +100,9 @@ export default function MeetingFormScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [locked, setLocked] = useState(false);
+  // Revue ESS (30/11) : verrou posé par un 403 à l'ENREGISTREMENT (formulaire déjà chargé et modifié) —
+  // le déverrouillage ne relit alors pas le CR, pour ne pas écraser la saisie.
+  const lockedOnSave = useRef(false);
 
   // D-ETU-30 — sélection pré-cochée d'après une séance d'étude (null : aucune). Tant que la
   // sélection lui est identique, le dirigeant n'a « rien coché » : un changement de date la remplace.
@@ -143,6 +147,16 @@ export default function MeetingFormScreen() {
       setLoading(false);
     })();
   }, [load]);
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → relecture sans relancer l'app.
+  useEntitlementsChanged(() => {
+    if (!locked) return;
+    setLocked(false);
+    if (lockedOnSave.current) {
+      lockedOnSave.current = false;
+      return;
+    }
+    void load();
+  });
 
   // Roster + présents historiques absents du roster (RG-ASM-07) ; nom instantané prioritaire.
   const people: Person[] = useMemo(() => {
@@ -302,6 +316,7 @@ export default function MeetingFormScreen() {
       }
     } catch (e: any) {
       if (hierarchyAccessDenied(e)) {
+        lockedOnSave.current = true;
         setLocked(true);
         return;
       }

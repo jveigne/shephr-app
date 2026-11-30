@@ -353,6 +353,12 @@ export interface AssemblyLocality {
   entitled: boolean;
   /** RG-ABO-22 — le compte peut souscrire pour cette ville (web seulement : jamais lu pour un paiement ici). */
   canSubscribe: boolean;
+  /**
+   * D-ESS-10 / RG-ESS-19 (JP 30/11) — l'essai Néhémie d'un an peut être activé sur cette ville par
+   * l'appelant (serveur seul). Absent = false. Miroir de parité : l'app décide d'après
+   * `GET /entitlements?nodeId=` (avenant 02 §6.2).
+   */
+  trialAvailable?: boolean;
 }
 
 /** Villes visibles du compte pour le journal de ville (D-ABO-21) ; vide pour un membre ou un dirigeant d'unité. */
@@ -1064,6 +1070,12 @@ export interface StudyLocalitySummary {
   /** RG-ABO-22 — ne sert sur l'app qu'à choisir le texte du verrou (aucun paiement, D-ABO-13). */
   canSubscribe: boolean;
   assemblyCount: number;
+  /**
+   * D-ESS-10 / RG-ESS-19 (JP 30/11) — l'essai Néhémie d'un an peut être activé sur cette ville par
+   * l'appelant (serveur seul). Absent = false. Miroir de parité : l'app décide d'après
+   * `GET /entitlements?nodeId=` (avenant 02 §6.2).
+   */
+  trialAvailable?: boolean;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyLocalityLesson */

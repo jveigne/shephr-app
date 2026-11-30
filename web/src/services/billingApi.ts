@@ -17,8 +17,10 @@ export type BillingSubscriptionStatus = 'PENDING' | 'ACTIVE' | 'PAST_DUE' | 'CAN
  * D-ABO-19 (JP 27/10) — origine d'un abonnement : caisse Stripe ou activation manuelle du SUPER_ADMIN.
  * D-OFF-08 (JP 27/10, plan 05) : `VOUCHER` = code d'activation (Mobile Money auprès d'un relais) ;
  * mêmes règles de droit qu'un MANUEL (jusqu'à `manualEndDate` incluse), sans facture ni portail.
+ * D-ESS-06 (JP 30/11, lot « ESS ») : `ESSAI` = année offerte de l'offre Caleb, activée en un clic par
+ * le compte lui-même ; règles d'un MANUEL (fin `manualEndDate` incluse), prix 0, sans facture ni portail.
  */
-export type BillingSource = 'STRIPE' | 'MANUEL' | 'VOUCHER';
+export type BillingSource = 'STRIPE' | 'MANUEL' | 'VOUCHER' | 'ESSAI';
 /** D-ABO-18 (JP 27/10) — ANNUAL possible pour un plan à prix annuel (D-ABO-03 levée pour les plans). */
 export type BillingPeriod = 'MONTHLY' | 'ANNUAL';
 /**
@@ -263,4 +265,50 @@ export async function redeemVoucher(req: VoucherRedeemRequest) {
     ...(req.localityId ? { localityId: req.localityId } : {}),
   });
   return data;
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Essai Caleb d'un an — lot « ESS » (contrat 30_11_2026/01_Contrat_Essai_Caleb.md, JP 30/11).
+//  D-ESS-01 : un clic, sans paiement, sans carte, sans code ; D-ESS-03 : une seule fois par compte.
+//  L'éligibilité se lit dans `PersonalPlan.trialAvailable` (serveur seul, RG-ESS-06).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Mirrors com.excellence.back.billing.BillingDtos.TrialActivation — D-ESS-01 (JP 30/11) : réponse 201
+ * de l'activation. AUCUN prix, montant, devise ni période (contrat §3.1).
+ */
+export interface TrialActivation {
+  /** Référence de l'abonnement `ESSAI` créé (`ABO-000123`). */
+  reference: string;
+  /** `DIRIGEANT_HIERARCHIE` (Caleb) ou `EGLISE_VILLE` (Néhémie, D-ESS-10 JP 30/11). */
+  planCode: string;
+  /** Nom de l'offre dans la langue du compte (repli FR). */
+  offerName: string;
+  /** Fin du droit, date INCLUSE (Europe/Paris), `AAAA-MM-JJ` (RG-ESS-03). */
+  endDate: string;
+  /** D-ESS-10 (JP 30/11, avenant 02 §3.1) — Néhémie : la ville ; null sinon. */
+  localityId: string | null;
+  localityName: string | null;
+}
+
+/**
+ * Contrat 30/11 §3 — `POST /api/church/billing/trials/caleb`, sans corps. Erreurs : 403 `NOT_LEADER`,
+ * 404 `BILLING_OFFER_NOT_FOUND`, 422 `SUBSCRIPTION_CHECKOUT_PENDING` / `SUBSCRIPTION_ALREADY_ACTIVE` /
+ * `TRIAL_ALREADY_USED`, 429 (5 / min / compte) — traduites par `billingErrMsg` (`billing.errors.*`).
+ */
+export async function activateCalebTrial(): Promise<TrialActivation> {
+  const { data } = await apiClient.post<TrialActivation>(`${BASE}/trials/caleb`);
+  return { ...data, localityId: data?.localityId ?? null, localityName: data?.localityName ?? null };
+}
+
+/**
+ * Avenant 02 §3 (D-ESS-10..12, JP 30/11) — `POST /api/church/billing/trials/nehemie { localityId }` : année
+ * offerte de l'offre Néhémie pour UNE ville, une seule fois par ville, aucune limite par compte. Erreurs :
+ * 400 `BILLING_LOCALITY_REQUIRED`, 403 `NOT_LOCALITY_LEADER`, 404 `BILLING_OFFER_NOT_FOUND` / ville inconnue,
+ * 422 `SUBSCRIPTION_CHECKOUT_PENDING` / `SUBSCRIPTION_ALREADY_ACTIVE` / `TRIAL_ALREADY_USED`, 429 (5 / min /
+ * compte, limiteur partagé avec Caleb). Aucun montant en entrée ni en sortie.
+ */
+export async function activateNehemieTrial(localityId: string): Promise<TrialActivation> {
+  const { data } = await apiClient.post<TrialActivation>(`${BASE}/trials/nehemie`, { localityId });
+  return { ...data, localityId: data?.localityId ?? null, localityName: data?.localityName ?? null };
 }

@@ -8,6 +8,8 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { offersUrl, type OfferKey } from '@/constants/links';
 import { createHandoff } from '@/services/handoffApi';
+import CalebTrialButton from '@/components/CalebTrialButton';
+import PlanTrialButton from '@/components/PlanTrialButton';
 
 /**
  * Verrou générique d'une fonctionnalité soumise à un code de droit — lot « pro-plan » (JP 27/10).
@@ -32,6 +34,18 @@ import { createHandoff } from '@/services/handoffApi';
  * sans ressaisir ses identifiants. Échec de la demande (réseau, 4xx, 5xx, délai > 3 s) → lien simple,
  * sans message. Toujours AUCUN prix ni bouton de paiement ici (D-OFF-09 / 10 inchangées). Ne jamais
  * journaliser l'URL (elle porte le jeton).
+ *
+ * <p>D-ESS-04 (JP 30/11, contrat `30_11_2026/01_Contrat_Essai_Caleb.md` §9.1) — SEULE exception à
+ * « ni bouton ni enfant » : pour `offer === 'caleb'`, `CalebTrialButton` (« Activer l'offre Caleb pour
+ * 1 an », année offerte, AUCUN prix ni mention de paiement) au-dessus de « En savoir plus », rendu
+ * seulement si le serveur dit `trialAvailable`. Sinon (essai déjà utilisé, après l'année) : verrou
+ * inchangé (D-ESS-05).
+ *
+ * <p>D-ESS-16 (JP 30/11, avenant `30_11_2026/02_Avenant_Essai_Nehemie_Josue.md` §8.1) — même exception
+ * pour `offer === 'nehemie'` AVEC `localityId` (la ville verrouillée, passée par `StudyCityLock`) :
+ * `PlanTrialButton kind="nehemie"` (« Activer l'offre Néhémie pour 1 an — {ville} »), rendu seulement
+ * si le serveur dit `trialAvailable` pour cette ville ; AUCUN prix. Josué [J] : après la fusion de
+ * `feat/conf-pays`.
  */
 export default function FeatureLock({
   title,
@@ -39,6 +53,7 @@ export default function FeatureLock({
   compact,
   offer,
   learnMore = true,
+  localityId,
 }: {
   title?: string | null;
   body: string;
@@ -47,6 +62,8 @@ export default function FeatureLock({
   offer?: OfferKey | null;
   /** D-OFF-11 — lien « En savoir plus » vers `/offres` (défaut vrai). */
   learnMore?: boolean;
+  /** D-ESS-16 (JP 30/11) — offre Néhémie : la ville verrouillée, pour proposer son année offerte. */
+  localityId?: string | null;
 }) {
   const { t } = useLanguage();
   const { token } = useAuth();
@@ -91,6 +108,11 @@ export default function FeatureLock({
           <Text style={styles.offer}>
             {t(`offers.${offer}.name`)} · {t(`offers.${offer}.subtitle`)}
           </Text>
+        )}
+        {offer === 'caleb' && <CalebTrialButton />}
+        {/* `key` : changer de ville repart d'un bouton neuf (disponibilité et message de cette ville). */}
+        {offer === 'nehemie' && !!localityId && (
+          <PlanTrialButton key={localityId} kind="nehemie" localityId={localityId} />
         )}
         {learnMore && (
           <Pressable onPress={() => void openOffers()} accessibilityRole="link" hitSlop={8} style={styles.learnMore}>

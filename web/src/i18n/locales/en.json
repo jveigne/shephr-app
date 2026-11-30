@@ -521,7 +521,8 @@
       "renewsOn": "Renews on {{date}}",
       "endsOn": "Ends on {{date}}",
       "grace": "Payment failed — access kept until {{date}}",
-      "manualUntil": "Activated until {{date}}"
+      "manualUntil": "Activated until {{date}}",
+      "trialUntil": "Free year until {{date}} inclusive"
     },
     "study": {
       "title": "The Bertoua Message · my hierarchy",
@@ -2473,7 +2474,9 @@
       "portalFailed": "Could not open the management area",
       "downloadFailed": "Download failed",
       "voucher": "Activated with a code (Mobile Money)",
-      "voucherUntil": "until {{date}} inclusive"
+      "voucherUntil": "until {{date}} inclusive",
+      "trial": "Free year",
+      "trialUntil": "until {{date}} inclusive"
     },
     "invoice": {
       "date": "Date",
@@ -2515,7 +2518,8 @@
       "VOUCHER_EXPIRED": "The deadline to use this code has passed.",
       "VOUCHER_WRONG_MINISTRY": "This code was issued for another ministry.",
       "BILLING_LOCALITY_REQUIRED": "Choose the city concerned.",
-      "MODULE_EXCLUSION_NOT_FREE": "Only a free module can be disabled for a ministry."
+      "MODULE_EXCLUSION_NOT_FREE": "Only a free module can be disabled for a ministry.",
+      "TRIAL_ALREADY_USED": "The free year has already been used for this account."
     },
     "plan": {
       "activated": "City tracking is activated for {{city}}.",
@@ -2695,7 +2699,8 @@
       "source": {
         "STRIPE": "Online payment",
         "MANUEL": "Manual activation",
-        "VOUCHER": "Activation code"
+        "VOUCHER": "Activation code",
+        "ESSAI": "Free year"
       },
       "entitled": "Tracking open",
       "notEntitled": "Tracking closed",
@@ -2706,7 +2711,9 @@
       "manual": "Activated by the Shephr team.",
       "unknownPayer": "another leader",
       "invoices": "My invoices",
-      "manage": "Manage subscription"
+      "manage": "Manage subscription",
+      "trialUntil": "Free year until {{date}} inclusive",
+      "trialBy": "Free year activated by {{name}}"
     },
     "unavailable": "City tracking unavailable",
     "unavailableHint": "None of the modules tracked at city level (Assembly life, The Bertoua Message) is enabled for your ministry.",
@@ -3042,6 +3049,22 @@
         }
       }
     },
-    "footer": "Verses: King James Version · Card payment secured by Stripe · Mobile Money through your local agent"
+    "footer": "Verses: King James Version · Card payment secured by Stripe · Mobile Money through your local agent",
+    "trial": {
+      "title": "Start with a free year",
+      "button": "Activate the Caleb plan for 1 year",
+      "hint": "One free year, no card, no code. Once per account.",
+      "activating": "Activating…",
+      "activated": "Caleb plan activated until {{date}}.",
+      "nehemie": {
+        "button": "Activate the Nehemiah plan for 1 year",
+        "hint": "One free year for {{city}}, no card, no code. Once per city.",
+        "activated": "Nehemiah plan activated for {{city}} until {{date}}.",
+        "badge": "1 free year",
+        "errors": {
+          "TRIAL_ALREADY_USED": "The free year has already been used for this city."
+        }
+      }
+    }
   }
 }

@@ -980,12 +980,17 @@ function SubscriptionCard({
   // D-OFF-08 (JP 27/10, plan 05) : un VOUCHER (code d'activation) suit les règles d'un MANUEL — droit
   // jusqu'à `manualEndDate` incluse, ni portail Stripe ni facture.
   const voucher = sub.source === 'VOUCHER';
-  const manual = sub.source === 'MANUEL' || voucher;
+  // D-ESS-14 (JP 30/11, avenant 02 §8.2 n°6) : une année offerte (ESSAI) de ville suit aussi les règles
+  // d'un MANUEL — ni portail Stripe (sinon « Gérer l'abonnement » s'affichait à son activateur), ni lien
+  // factures, ni libellé de période, ni « Prolonger avec un code » (réservé au VOUCHER).
+  const trial = sub.source === 'ESSAI';
+  const manual = sub.source === 'MANUEL' || voucher || trial;
   // §4.4 du 23/10 : pas de client Stripe tant que PENDING / EXPIRED.
   const portal = sub.paidByMe && !manual && sub.status !== 'PENDING' && sub.status !== 'EXPIRED';
 
   let due: string | null = null;
-  if (manual) due = t('cityStudy.subscription.manualUntil', { date: fmtLocalDate(sub.manualEndDate, lang) });
+  if (trial) due = t('cityStudy.subscription.trialUntil', { date: fmtLocalDate(sub.manualEndDate, lang) });
+  else if (manual) due = t('cityStudy.subscription.manualUntil', { date: fmtLocalDate(sub.manualEndDate, lang) });
   else if (sub.cancelAtPeriodEnd || sub.status === 'CANCELED') due = t('cityStudy.subscription.endsOn', { date: fmtDay(sub.currentPeriodEnd, lang) });
   else if (sub.currentPeriodEnd && (sub.status === 'ACTIVE' || sub.status === 'PAST_DUE'))
     due = t('cityStudy.subscription.renewsOn', { date: fmtDay(sub.currentPeriodEnd, lang) });
@@ -1002,7 +1007,9 @@ function SubscriptionCard({
         </div>
         <div style={{ color: 'var(--ink-500)', fontSize: 12.5, fontFamily: 'var(--font-mono)' }}>{sub.reference}</div>
         <div style={{ color: 'var(--ink-600)', fontSize: 13 }}>
-          {t(`cityStudy.subscription.period.${sub.billingPeriod}`)} · {t(`cityStudy.subscription.source.${sub.source}`)}
+          {trial
+            ? t('cityStudy.subscription.source.ESSAI')
+            : `${t(`cityStudy.subscription.period.${sub.billingPeriod}`)} · ${t(`cityStudy.subscription.source.${sub.source}`)}`}
         </div>
         {due && <div style={{ color: sub.cancelAtPeriodEnd ? 'var(--warn)' : 'var(--ink-600)', fontSize: 13 }}>{due}</div>}
         {sub.status === 'PAST_DUE' && sub.graceEndsAt && (
@@ -1013,7 +1020,9 @@ function SubscriptionCard({
           <div style={{ color: 'var(--ink-600)', fontSize: 13 }}>
             {sub.source === 'MANUEL'
               ? t('cityStudy.subscription.manual')
-              : t('cityStudy.lock.managedBy', { name: sub.payerName ?? t('cityStudy.subscription.unknownPayer') })}
+              : trial
+                ? t('cityStudy.subscription.trialBy', { name: sub.payerName ?? t('cityStudy.subscription.unknownPayer') })
+                : t('cityStudy.lock.managedBy', { name: sub.payerName ?? t('cityStudy.subscription.unknownPayer') })}
           </div>
         )}
         {sub.paidByMe && !manual && (

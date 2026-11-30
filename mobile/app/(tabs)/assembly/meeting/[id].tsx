@@ -12,6 +12,7 @@ import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { deleteMeeting, getMeeting, type MeetingDetail } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { fmtIsoDay, formatChapters, type MeetingReportInput } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
 
@@ -49,6 +50,11 @@ export default function MeetingDetailScreen() {
       );
     }
   }, [id, t]);
+
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → relecture sans relancer l'app.
+  useEntitlementsChanged(() => {
+    void load();
+  });
 
   // Rechargé au retour du formulaire de modification.
   useFocusEffect(

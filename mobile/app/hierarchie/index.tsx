@@ -34,6 +34,7 @@ import {
   type SupervisionOverview,
 } from '@/services/leadersApi';
 import { ENTITLEMENT_HIERARCHIE_SUIVI, getPersonalEntitlements } from '@/services/entitlementsApi';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 
 /**
  * Hiérarchie des dirigeants (Lot H3 — 21/07) : arbre du leadership renvoyé par le backend,
@@ -177,6 +178,11 @@ export default function HierarchieScreen() {
       void loadCards();
     }, [load, loadCards]),
   );
+
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée (page 3) → cadenas de la carte relu.
+  useEntitlementsChanged(() => {
+    void loadCards();
+  });
 
   const onRefresh = async () => {
     setRefreshing(true);

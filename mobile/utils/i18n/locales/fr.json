@@ -2021,6 +2021,36 @@
   },
   "offers": {
     "learnMore": "En savoir plus",
+    "trial": {
+      "button": "Activer l'offre Caleb pour 1 an",
+      "hint": "Une année offerte, en un clic. Une seule fois par compte.",
+      "activating": "Activation…",
+      "activatedTitle": "Offre Caleb activée",
+      "activated": "Offre Caleb activée jusqu'au {{date}}.",
+      "errors": {
+        "TRIAL_ALREADY_USED": "L'année offerte a déjà été utilisée pour ce compte.",
+        "SUBSCRIPTION_ALREADY_ACTIVE": "L'offre Caleb est déjà active pour votre compte.",
+        "SUBSCRIPTION_CHECKOUT_PENDING": "Une activation est déjà en cours pour votre compte.",
+        "NOT_LEADER": "Cette offre est réservée aux dirigeants.",
+        "BILLING_OFFER_NOT_FOUND": "Cette offre n'est plus proposée.",
+        "TOO_MANY_REQUESTS": "Trop d'essais. Réessayez dans une minute.",
+        "generic": "Activation impossible pour le moment. Réessayez plus tard."
+      },
+      "nehemie": {
+        "button": "Activer l'offre Néhémie pour 1 an — {{city}}",
+        "hint": "Une année offerte pour cette ville, en un clic. Une seule fois par ville.",
+        "activatedTitle": "Offre Néhémie activée",
+        "activated": "Offre Néhémie activée pour {{city}} jusqu'au {{date}}.",
+        "errors": {
+          "TRIAL_ALREADY_USED": "L'année offerte a déjà été utilisée pour cette ville.",
+          "SUBSCRIPTION_ALREADY_ACTIVE": "Le suivi de cette ville est déjà actif.",
+          "SUBSCRIPTION_CHECKOUT_PENDING": "Une activation est déjà en cours pour cette ville.",
+          "NOT_LOCALITY_LEADER": "Seul un responsable de cette ville peut l'activer.",
+          "BILLING_LOCALITY_REQUIRED": "Choisissez la ville concernée.",
+          "RESOURCE_NOT_FOUND": "Cette ville est introuvable."
+        }
+      }
+    },
     "caleb": {
       "name": "Offre Caleb",
       "subtitle": "Le suivi de ma hiérarchie"

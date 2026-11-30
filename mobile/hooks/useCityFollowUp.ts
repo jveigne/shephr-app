@@ -3,6 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import { isAttachedAccount } from '@/services/authApi';
 import { loadCityFollowUp, type CityEntry } from '@/utils/cityFollowUp';
+import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 
 /**
  * Entrée « Suivi de la ville » (JP 28/10) : villes de `/study/localities` ∪ `/assembly/localities`,
@@ -27,6 +28,11 @@ export function useCityFollowUp(): { cities: CityEntry[]; reload: () => Promise<
       void reload();
     }, [reload]),
   );
+  // D-ESS-16 (JP 30/11, avenant 02 §8.1) : année offerte Néhémie activée → cadenas / pastille « Offre
+  // Néhémie » de la tuile d'accueil et de l'entrée de l'étude mis à jour sans relancer l'app.
+  useEntitlementsChanged(() => {
+    void reload();
+  });
 
   return { cities, reload };
 }
