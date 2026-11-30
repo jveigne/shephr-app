@@ -1254,7 +1254,12 @@
       "studySuggestionHint": "Chapitre pré-coché d'après la séance d'étude « Le Message de Bertoua » du jour de la réunion : décochez-le s'il n'a pas été lu.",
       "save": "Enregistrer le CR",
       "saved": "Compte rendu enregistré.",
-      "partHeading": "Partie {{n}}"
+      "partHeading": "Partie {{n}}",
+      "notes": "Ce que nous avons fait en plus",
+      "notesPlaceholder": "Louange, témoignages, visite…",
+      "prayerTopics": "Sujets de prière",
+      "prayerTopicsHint": "Visibles seulement par les dirigeants de l'assemblée et les personnes présentes.",
+      "charCount": "{{n}} / 5 000"
     },
     "reportUi": {
       "preview": "Aperçu du CR",
@@ -1272,13 +1277,24 @@
       "yes": "Oui",
       "no": "Non",
       "deleteConfirm": "Supprimer ce compte rendu ? Il disparaîtra de la liste et de l'avancement.",
-      "notFound": "Ce compte rendu est introuvable ou a été supprimé."
+      "notFound": "Ce compte rendu est introuvable ou a été supprimé.",
+      "notes": "Ce que nous avons fait en plus",
+      "prayerTopics": "Sujets de prière",
+      "confidential": "Confidentiel"
     },
     "errors": {
       "MEETING_ALREADY_EXISTS": "Un compte rendu existe déjà pour cette assemblée à cette date.",
       "ATTENDEE_NOT_IN_ASSEMBLY": "Une personne cochée n'appartient plus à cette assemblée : rechargez la liste.",
       "CHAPTERS_FROM_SEVERAL_MODULES": "Les chapitres lus doivent appartenir à un seul module.",
-      "TEACHING_MODULE_INACTIVE": "Ce module d'enseignement est désactivé : choisissez-en un autre."
+      "TEACHING_MODULE_INACTIVE": "Ce module d'enseignement est désactivé : choisissez-en un autre.",
+      "GUEST_NAME_INVALID": "Le nom doit compter de 1 à 120 caractères.",
+      "GUEST_ALREADY_EXISTS": "Une personne de ce nom figure déjà dans la liste.",
+      "GUEST_LIMIT_REACHED": "La liste compte déjà 200 personnes : archivez-en avant d'en ajouter.",
+      "GUEST_HAS_ATTENDANCES": "Cette personne a des présences : archivez-la plutôt.",
+      "GUEST_NOT_IN_ASSEMBLY": "Une personne cochée n'appartient pas à cette assemblée.",
+      "GUEST_ARCHIVED": "Une personne cochée a été archivée.",
+      "MEETING_NOTES_TOO_LONG": "Les notes dépassent 5 000 caractères.",
+      "MEETING_PRAYER_TOPICS_TOO_LONG": "Les sujets de prière dépassent 5 000 caractères."
     },
     "report": {
       "header": "CR Assemblée {{date}}",
@@ -1293,7 +1309,10 @@
       "chapterMany": "chapitres {{list}} et {{last}}",
       "chapterSep": ", ",
       "partGroup": "partie {{n}}, {{chapters}}",
-      "partSep": " ; "
+      "partSep": " ; ",
+      "invitedCount": " - Dont invités : {{n}}",
+      "invitedAttendee": "* {{name}} (invité)",
+      "notesTitle": "Ce que nous avons fait en plus:"
     },
     "memberHint": "Comptes rendus de votre assemblée, en lecture seule.",
     "present": "Présent",
@@ -1330,7 +1349,10 @@
       "attendees": "Présents",
       "breadBreaking": "Fraction de pain",
       "reading": "Lecture",
-      "noReading": "Aucune lecture"
+      "noReading": "Aucune lecture",
+      "notes": "En plus",
+      "invitedSuffix": "dont {{count}} invité(s)",
+      "invitedMark": "(invité)"
     },
     "hierarchy": {
       "title": "Vie d'assemblée",
@@ -1372,7 +1394,33 @@
     "lock": {
       "otherAssembly": "Le suivi des autres assemblées de votre hiérarchie n'est pas activé pour votre compte."
     },
-    "lockedUnit": "verrouillée"
+    "lockedUnit": "verrouillée",
+    "guests": {
+      "sectionTitle": "Personnes sans l'application",
+      "add": "Ajouter une personne sans l'application",
+      "addHint": "La personne est gardée dans la liste de l'assemblée pour les prochaines réunions.",
+      "name": "Nom",
+      "kind": "Type",
+      "kindFRERE": "Frère",
+      "kindINVITE": "Invité",
+      "manage": "Personnes sans l'application",
+      "manageSub": "Frères et invités qui n'ont pas l'application",
+      "empty": "Aucune personne sans l'application.",
+      "attendance_one": "{{count}} présence · dernière le {{date}}",
+      "attendance_other": "{{count}} présences · dernière le {{date}}",
+      "noAttendance": "Aucune présence",
+      "archived": "Archivées",
+      "archive": "Archiver",
+      "unarchive": "Désarchiver",
+      "deleteConfirm": "Supprimer {{name}} ?",
+      "saved": "Personne enregistrée",
+      "created": "Personne ajoutée",
+      "deleted": "Personne supprimée",
+      "manageCount": "Personnes sans l'application ({{count}})",
+      "editTitle": "Modifier la personne",
+      "addShort": "Ajouter"
+    },
+    "invitedSuffix": "dont {{count}} invité(s)"
   },
   "events": {
     "levels": {
@@ -1931,7 +1979,15 @@
       "STUDY_QUESTION_INVALID": "Ce numéro n'est pas une question principale de la leçon (ou il précède le début de la séance).",
       "STUDY_CATCH_UP_CLOSED": "Le rattrapage de cette séance est fermé : l'assemblée est passée à une autre leçon.",
       "STUDY_CATCH_UP_EMPTY": "Aucune réponse à envoyer : répondez d'abord à au moins une question.",
-      "STUDY_PAPER_COPY_TOO_EARLY": "La copie papier se saisit à partir de la correction, une fois la plage de questions fixée."
+      "STUDY_PAPER_COPY_TOO_EARLY": "La copie papier se saisit à partir de la correction, une fois la plage de questions fixée.",
+      "STUDY_PERSON_INVALID": "Choisissez une seule personne pour chaque note.",
+      "STUDY_HISTORY_DUPLICATE_LESSON": "Une même leçon apparaît deux fois.",
+      "STUDY_HISTORY_DATE_INVALID": "La date doit être passée (au plus aujourd'hui).",
+      "STUDY_HISTORY_LESSON_ALREADY_DONE": "Une de ces leçons est déjà faite dans l'assemblée.",
+      "STUDY_HISTORY_DUPLICATE_PERSON": "Une même personne a deux notes pour la même leçon.",
+      "STUDY_SESSION_NOT_HISTORICAL": "Seule une séance saisie dans l'historique peut être supprimée.",
+      "GUEST_NOT_IN_ASSEMBLY": "Cette personne n'appartient pas à cette assemblée.",
+      "GUEST_ARCHIVED": "Cette personne est archivée."
     },
     "language": {
       "FR": "FR",
@@ -2017,7 +2073,54 @@
     },
     "lock": {
       "pilotCaleb": "Conduire l'étude dans cette assemblée n'est pas activé pour votre compte."
-    }
+    },
+    "backfill": {
+      "open": "Saisir mon historique",
+      "title": "Saisir mon historique",
+      "step": "Étape {{n}} sur 3",
+      "step1Title": "Ce que vous avez déjà fait",
+      "step1Hint": "Choisissez un module puis cochez les leçons déjà faites dans l'assemblée.",
+      "module": "Module",
+      "alreadyDone": "Déjà faite",
+      "partlyDone": "En partie faite",
+      "checkAll": "Tout cocher",
+      "date": "Date de ces leçons",
+      "dateHint": "Une date approximative suffit.",
+      "dateRequired": "Indiquez quand ces leçons ont été faites : la date n'est pas remplie d'avance, pour ne pas les compter ce mois-ci.",
+      "lessonDate": "Date de la leçon",
+      "step2Title": "Les notes",
+      "step2Hint": "Laissez vide pour une personne absente.",
+      "outOf": "/ {{max}}",
+      "maxHint": "Au plus {{max}}",
+      "sameForAll": "Même note pour tous",
+      "apply": "Appliquer",
+      "clear": "Vider",
+      "members": "Avec l'application",
+      "withoutApp": "Sans l'application",
+      "addGuest": "Ajouter une personne sans l'application",
+      "noPeople": "Aucune personne dans cette assemblée pour le moment.",
+      "counter": "{{lessons}} leçons · {{scores}} notes",
+      "step3Title": "Enregistrer",
+      "summaryLine_one": "{{lesson}} · {{date}} · {{count}} personne notée",
+      "summaryLine_other": "{{lesson}} · {{date}} · {{count}} personnes notées",
+      "next": "Suivant",
+      "back": "Retour",
+      "save": "Enregistrer",
+      "saved": "Historique enregistré",
+      "doneTitle": "C'est fait",
+      "another": "Saisir un autre module",
+      "close": "Fermer",
+      "done": "Terminé",
+      "scoredCount_one": "{{count}} personne notée",
+      "scoredCount_other": "{{count}} personnes notées"
+    },
+    "historicalBadge": "Historique",
+    "historicalBanner": "Séance saisie dans l'historique — notes seules.",
+    "deleteHistorical": "Supprimer",
+    "deleteHistoricalConfirm": "Supprimer la séance historique de la leçon {{lesson}} ? Les notes saisies seront supprimées.",
+    "historicalDeleted": "Séance historique supprimée",
+    "withoutAppBadge": "Sans l'application",
+    "withoutAppSection": "Sans l'application"
   },
   "offers": {
     "learnMore": "En savoir plus",

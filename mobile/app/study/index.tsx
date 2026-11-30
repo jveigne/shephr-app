@@ -31,6 +31,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { isAttachedAccount } from '@/services/authApi';
 import {
+  deleteHistoricalStudySession,
   finishStudySession,
   getStudyCatalog,
   getStudyMe,
@@ -114,6 +115,15 @@ import { useCityFollowUp } from '@/hooks/useCityFollowUp';
  *       (`canPilot` / `pilotLock` de `/study/me`) : cadenas dans le sélecteur et verrou neutre
  *       (`CalebAssemblyLock`, aucun prix ni bouton de paiement — D-OFF-09) à la place de
  *       *Commencer* ; un 403 HIERARCHIE_SUIVI relit `/study/me`, jamais un toast.</li>
+ * </ul>
+ *
+ * <p>Lot HIS (JP 30/11, contrat `30_11_2026/04_Contrat_Bertoua_Historique.md` §6.2) :
+ * <ul>
+ *   <li>D-HIS-06 : « Saisir mon historique » sur l'assemblée choisie, si le dirigeant la pilote
+ *       (sinon le verrou Caleb existant tient lieu d'entrée) → `app/study/history` ;</li>
+ *   <li>D-HIS-08 : dans l'historique des séances, une séance `historical` porte la pastille
+ *       « Historique » et, si le dirigeant pilote, « Supprimer » (`DELETE /sessions/{id}/history`,
+ *       confirmation). Une séance réelle n'est jamais supprimable par là.</li>
  * </ul>
  */
 export default function StudyHomeScreen() {
@@ -360,6 +370,7 @@ export default function StudyHomeScreen() {
               opening={opening}
               onOpenSession={openSession}
               onStart={(u, lesson) => void onStart(chosen.unitId, u, lesson)}
+              onReload={() => void load()}
             />
           )}
 
@@ -818,14 +829,18 @@ function LeaderAssembly({
   opening,
   onOpenSession,
   onStart,
+  onReload,
 }: {
   assembly: StudyAssembly;
   data: UnitData | null;
   opening: string | null;
   onOpenSession: (id: string) => void;
   onStart: (unit: StudyUnitForAssembly, lesson: StudyLesson) => void;
+  /** D-HIS-08 (JP 30/11) : relecture après la suppression d'une séance historique. */
+  onReload: () => void;
 }) {
   const { t } = useLanguage();
+  const [deleting, setDeleting] = useState<string | null>(null);
   const current = assembly.currentSession;
   const catchUps = assembly.catchUps ?? [];
   const locked = pilotLocked(assembly);
@@ -853,6 +868,31 @@ function LeaderAssembly({
     return m ? [m.unit.code, m.unit.name].filter(Boolean).join(' · ') : null;
   };
   const nextStatus = next ? lessonStatusOf(next.unit, next.lesson, sessions, current) : null;
+
+  /**
+   * D-HIS-08 / RG-HIS-16 (JP 30/11) — supprimer une séance historique (pilote). 403 HIERARCHIE_SUIVI
+   * → relecture (verrou Caleb), jamais un toast (RG-BER-23).
+   */
+  const onDeleteHistorical = async (s: StudySessionSummary) => {
+    if (deleting) return;
+    const ok = await confirmDialog(
+      t('study.deleteHistorical'),
+      t('study.deleteHistoricalConfirm', { lesson: lessonLabelOf(t, s.lessonNumber, s.lessonTitle) }),
+      t('study.deleteHistorical'),
+      true,
+    );
+    if (!ok) return;
+    setDeleting(s.id);
+    try {
+      await deleteHistoricalStudySession(s.id);
+      notify(t('study.tile.title'), t('study.historicalDeleted'));
+    } catch (e: any) {
+      if (!hierarchyAccessDenied(e)) notify(t('study.tile.title'), studyErrorMessage(e, t));
+    } finally {
+      setDeleting(null);
+      onReload();
+    }
+  };
 
   return (
     <View style={styles.section}>
@@ -898,6 +938,22 @@ function LeaderAssembly({
           )}
 
           <Label style={styles.blockLabel}>{t('study.home.modules')}</Label>
+          {/* D-HIS-06 (JP 30/11) : saisie de l'historique — pilote seulement (sinon verrou Caleb ci-dessus). */}
+          {!locked && catalog.length > 0 && (
+            <Button
+              label={t('study.backfill.open')}
+              variant="ghost"
+              fullWidth
+              height={44}
+              iconLeft={<Ionicons name="time-outline" size={18} color={colors.moss} />}
+              onPress={() =>
+                router.push({
+                  pathname: '/study/history',
+                  params: { unitId: assembly.unitId, lang: assembly.language },
+                })
+              }
+            />
+          )}
           {catalog.length === 0 ? (
             <Text style={styles.muted}>{t('study.home.noCatalog')}</Text>
           ) : (
@@ -1016,6 +1072,8 @@ function LeaderAssembly({
                 {shownPast.map((s) => {
                   // RG-ETU-08 / D-ETU-09 : aucun résultat ouvert pendant la CORRECTION (échange des téléphones).
                   const clickable = s.status !== 'CORRECTION';
+                  // D-HIS-08 (JP 30/11) : séance saisie dans l'historique — supprimable par le pilote.
+                  const historical = s.historical ?? false;
                   return (
                   <Pressable
                     key={s.id}
@@ -1031,6 +1089,7 @@ function LeaderAssembly({
                         {s.moduleLanguage && s.moduleLanguage !== assembly.language && (
                           <StudyLanguagePill language={s.moduleLanguage} />
                         )}
+                        {historical && <Text style={styles.historicalPill}>{t('study.historicalBadge')}</Text>}
                       </View>
                       <Text style={styles.rowMeta} numberOfLines={1}>
                         {[
@@ -1044,6 +1103,20 @@ function LeaderAssembly({
                           .join(' · ')}
                       </Text>
                     </View>
+                    {historical && !locked && (
+                      deleting === s.id ? (
+                        <ActivityIndicator color={colors.moss} />
+                      ) : (
+                        <Pressable
+                          onPress={() => void onDeleteHistorical(s)}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={t('study.deleteHistorical')}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={colors.clay} />
+                        </Pressable>
+                      )
+                    )}
                     {clickable && <Ionicons name="chevron-forward" size={18} color={colors.ink3} />}
                   </Pressable>
                   );
@@ -1300,6 +1373,19 @@ const styles = StyleSheet.create({
   rowTitle: { fontFamily: fonts.serif, fontSize: 16, color: colors.ink, letterSpacing: -0.1 },
   rowMeta: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 2 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  historicalPill: {
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    color: colors.moss,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: colors.moss,
+    overflow: 'hidden',
+  },
   pillRow: { flexDirection: 'row', marginTop: 4 },
   lessons: { marginLeft: 12, gap: 6 },
   book: { fontFamily: fonts.serif, fontStyle: 'italic', fontSize: 13.5, color: colors.ink2 },

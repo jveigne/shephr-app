@@ -8,9 +8,10 @@ import Label from '@/components/Label';
 import ErrorBanner from '@/components/ErrorBanner';
 import MeetingReportCard from '@/components/MeetingReportCard';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
+import { GuestKindBadge } from '@/components/AssemblyGuestEditor';
 import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { deleteMeeting, getMeeting, type MeetingDetail } from '@/services/assemblyApi';
+import { deleteMeeting, getMeeting, type AssemblyGuestKind, type MeetingDetail } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { fmtIsoDay, formatChapters, type MeetingReportInput } from '@/utils/meetingReport';
@@ -22,6 +23,10 @@ import { confirmDialog, notify } from '@/utils/dialogs';
  * Modifier / supprimer (soft delete) : seulement si `canWrite` (RG-ASM-04, D-ASM-03).
  * D-OFF-02 (JP 27/10) : le CR d'une autre assemblée que l'assemblée gratuite relève de l'offre Caleb
  * — 403 `MODULE_ACCESS_DENIED` / `HIERARCHIE_SUIVI` → verrou Caleb à la place du CR.
+ * Lot JRN (JP 30/11, contrat `30_11_2026/03` §8.2) : présents = comptes + personnes sans
+ * l'application mêlés par nom (pastille Frère / Invité, D-JRN-01) ; carte « Ce que nous avons fait
+ * en plus » (D-JRN-08) ; carte « Sujets de prière » (cadenas) seulement si le SERVEUR dit
+ * `prayerTopicsVisible` (D-JRN-09 / RG-JRN-13) — jamais dans le texte copiable (D-JRN-10).
  */
 export default function MeetingDetailScreen() {
   const { t } = useLanguage();
@@ -75,13 +80,32 @@ export default function MeetingDetailScreen() {
       detail && {
         meetingDate: detail.meetingDate,
         unitName: detail.unitName ?? '',
-        attendeeNames: detail.attendees.map((a) => a.displayName),
+        // D-JRN-05 (JP 30/11) : FRERE sans l'application avec les comptes, invités à part.
+        attendeeNames: [
+          ...detail.attendees.map((a) => a.displayName),
+          ...detail.guests.filter((g) => g.kind === 'FRERE').map((g) => g.displayName),
+        ],
+        invitedNames: detail.guests.filter((g) => g.kind === 'INVITE').map((g) => g.displayName),
         breadBreaking: detail.breadBreaking,
         bookTitle: detail.bookTitle || detail.moduleName,
         chapters: [...detail.chapters].sort((a, b) => a.orderIndex - b.orderIndex),
+        notes: detail.notes,
       },
     [detail],
   );
+
+  // D-JRN-01 (JP 30/11) : comptes et personnes sans l'application, triés ensemble.
+  const presentRows: { key: string; name: string; kind: AssemblyGuestKind | null }[] = useMemo(
+    () =>
+      detail
+        ? [
+            ...detail.attendees.map((a) => ({ key: `u-${a.userId}`, name: a.displayName, kind: null })),
+            ...detail.guests.map((g) => ({ key: `g-${g.guestId}`, name: g.displayName, kind: g.kind })),
+          ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        : [],
+    [detail],
+  );
+  const invitedCount = detail?.guests.filter((g) => g.kind === 'INVITE').length ?? 0;
 
   const onDelete = async () => {
     if (!detail) return;
@@ -171,19 +195,43 @@ export default function MeetingDetailScreen() {
 
           <Card style={styles.card}>
             <Label style={{ marginBottom: 8 }}>
-              {t('assemblyLife.detail.attendees')} · {detail.attendees.length}
+              {t('assemblyLife.detail.attendees')} · {presentRows.length}
+              {invitedCount > 0 ? ` · ${t('assemblyLife.invitedSuffix', { count: invitedCount })}` : ''}
             </Label>
-            {detail.attendees.length === 0 ? (
+            {presentRows.length === 0 ? (
               <Text style={styles.hint}>{t('assemblyLife.detail.noAttendees')}</Text>
             ) : (
-              detail.attendees.map((a) => (
-                <View key={a.userId} style={styles.personRow}>
+              presentRows.map((p) => (
+                <View key={p.key} style={styles.personRow}>
                   <Ionicons name="person-outline" size={15} color={colors.mossSoft} />
-                  <Text style={styles.personName}>{a.displayName}</Text>
+                  <Text style={[styles.personName, { flex: 1 }]}>{p.name}</Text>
+                  {p.kind && <GuestKindBadge kind={p.kind} />}
                 </View>
               ))
             )}
           </Card>
+
+          {!!detail.notes && (
+            <Card style={styles.card}>
+              <Label>{t('assemblyLife.detail.notes')}</Label>
+              <Text style={styles.longText} selectable>
+                {detail.notes}
+              </Text>
+            </Card>
+          )}
+
+          {detail.prayerTopicsVisible && !!detail.prayerTopics && (
+            <Card style={styles.card}>
+              <View style={styles.prayerHead}>
+                <Ionicons name="lock-closed-outline" size={14} color={colors.ink3} />
+                <Label style={{ flex: 1 }}>{t('assemblyLife.detail.prayerTopics')}</Label>
+                <Text style={styles.confidential}>{t('assemblyLife.detail.confidential')}</Text>
+              </View>
+              <Text style={styles.longText} selectable>
+                {detail.prayerTopics}
+              </Text>
+            </Card>
+          )}
 
           <MeetingReportCard input={reportInput} />
         </>
@@ -230,4 +278,14 @@ const styles = StyleSheet.create({
   hint: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3 },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   personName: { fontFamily: fonts.sans, fontSize: 14, color: colors.ink },
+  longText: { fontFamily: fonts.sans, fontSize: 14, color: colors.ink, lineHeight: 20 },
+  prayerHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  confidential: {
+    fontFamily: fonts.sans,
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: colors.ink3,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
 });

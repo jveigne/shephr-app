@@ -1254,7 +1254,12 @@
       "studySuggestionHint": "Chapter pre-selected from the \"Bertoua message\" study session held on the meeting day: untick it if it was not read.",
       "save": "Save report",
       "saved": "Report saved.",
-      "partHeading": "Part {{n}}"
+      "partHeading": "Part {{n}}",
+      "notes": "What we also did",
+      "notesPlaceholder": "Praise, testimonies, visit…",
+      "prayerTopics": "Prayer topics",
+      "prayerTopicsHint": "Visible only to the assembly's leaders and the people present.",
+      "charCount": "{{n}} / 5,000"
     },
     "reportUi": {
       "preview": "Report preview",
@@ -1272,13 +1277,24 @@
       "yes": "Yes",
       "no": "No",
       "deleteConfirm": "Delete this report? It will disappear from the list and from the progress.",
-      "notFound": "This report cannot be found or has been deleted."
+      "notFound": "This report cannot be found or has been deleted.",
+      "notes": "What we also did",
+      "prayerTopics": "Prayer topics",
+      "confidential": "Confidential"
     },
     "errors": {
       "MEETING_ALREADY_EXISTS": "A report already exists for this assembly on this date.",
       "ATTENDEE_NOT_IN_ASSEMBLY": "Someone you checked no longer belongs to this assembly: reload the list.",
       "CHAPTERS_FROM_SEVERAL_MODULES": "The chapters read must all come from one module.",
-      "TEACHING_MODULE_INACTIVE": "This teaching module is disabled: choose another one."
+      "TEACHING_MODULE_INACTIVE": "This teaching module is disabled: choose another one.",
+      "GUEST_NAME_INVALID": "The name must be 1 to 120 characters long.",
+      "GUEST_ALREADY_EXISTS": "A person with this name is already in the list.",
+      "GUEST_LIMIT_REACHED": "The list already has 200 people: archive some before adding more.",
+      "GUEST_HAS_ATTENDANCES": "This person has attendances: archive them instead.",
+      "GUEST_NOT_IN_ASSEMBLY": "A checked person does not belong to this assembly.",
+      "GUEST_ARCHIVED": "A checked person has been archived.",
+      "MEETING_NOTES_TOO_LONG": "The notes exceed 5,000 characters.",
+      "MEETING_PRAYER_TOPICS_TOO_LONG": "The prayer topics exceed 5,000 characters."
     },
     "report": {
       "header": "Assembly report {{date}}",
@@ -1293,7 +1309,10 @@
       "chapterMany": "chapters {{list}} and {{last}}",
       "chapterSep": ", ",
       "partGroup": "part {{n}}, {{chapters}}",
-      "partSep": "; "
+      "partSep": "; ",
+      "invitedCount": " - Including guests: {{n}}",
+      "invitedAttendee": "* {{name}} (guest)",
+      "notesTitle": "What we also did:"
     },
     "memberHint": "Your assembly's meeting reports, read-only.",
     "present": "Present",
@@ -1330,7 +1349,10 @@
       "attendees": "Present",
       "breadBreaking": "Bread breaking",
       "reading": "Reading",
-      "noReading": "No reading"
+      "noReading": "No reading",
+      "notes": "Also done",
+      "invitedSuffix": "including {{count}} guest(s)",
+      "invitedMark": "(guest)"
     },
     "hierarchy": {
       "title": "Assembly life",
@@ -1372,7 +1394,33 @@
     "lock": {
       "otherAssembly": "Following the other assemblies of your leadership chain is not activated for your account."
     },
-    "lockedUnit": "locked"
+    "lockedUnit": "locked",
+    "guests": {
+      "sectionTitle": "People without the app",
+      "add": "Add a person without the app",
+      "addHint": "The person is kept in the assembly's list for the next meetings.",
+      "name": "Name",
+      "kind": "Type",
+      "kindFRERE": "Brother",
+      "kindINVITE": "Guest",
+      "manage": "People without the app",
+      "manageSub": "Brothers and guests who don't have the app",
+      "empty": "No person without the app yet.",
+      "attendance_one": "{{count}} attendance · last on {{date}}",
+      "attendance_other": "{{count}} attendances · last on {{date}}",
+      "noAttendance": "No attendance yet",
+      "archived": "Archived",
+      "archive": "Archive",
+      "unarchive": "Restore",
+      "deleteConfirm": "Delete {{name}}?",
+      "saved": "Person saved",
+      "created": "Person added",
+      "deleted": "Person deleted",
+      "manageCount": "People without the app ({{count}})",
+      "editTitle": "Edit person",
+      "addShort": "Add"
+    },
+    "invitedSuffix": "including {{count}} guest(s)"
   },
   "events": {
     "levels": {
@@ -1931,7 +1979,15 @@
       "STUDY_QUESTION_INVALID": "This number is not a main question of the lesson (or it comes before the start of the session).",
       "STUDY_CATCH_UP_CLOSED": "Catching up on this session is closed: the assembly has moved on to another lesson.",
       "STUDY_CATCH_UP_EMPTY": "Nothing to send: answer at least one question first.",
-      "STUDY_PAPER_COPY_TOO_EARLY": "Paper copies can be entered from the correction stage on, once the question range is set."
+      "STUDY_PAPER_COPY_TOO_EARLY": "Paper copies can be entered from the correction stage on, once the question range is set.",
+      "STUDY_PERSON_INVALID": "Choose exactly one person for each score.",
+      "STUDY_HISTORY_DUPLICATE_LESSON": "The same lesson appears twice.",
+      "STUDY_HISTORY_DATE_INVALID": "The date must be in the past (today at the latest).",
+      "STUDY_HISTORY_LESSON_ALREADY_DONE": "One of these lessons is already done in the assembly.",
+      "STUDY_HISTORY_DUPLICATE_PERSON": "The same person has two scores for one lesson.",
+      "STUDY_SESSION_NOT_HISTORICAL": "Only a session entered as past progress can be deleted.",
+      "GUEST_NOT_IN_ASSEMBLY": "This person does not belong to this assembly.",
+      "GUEST_ARCHIVED": "This person is archived."
     },
     "language": {
       "FR": "FR",
@@ -2017,7 +2073,54 @@
     },
     "lock": {
       "pilotCaleb": "Leading the study in this assembly is not activated for your account."
-    }
+    },
+    "backfill": {
+      "open": "Enter my past progress",
+      "title": "Enter my past progress",
+      "step": "Step {{n}} of 3",
+      "step1Title": "What you have already done",
+      "step1Hint": "Choose a unit, then tick the lessons already done in the assembly.",
+      "module": "Unit",
+      "alreadyDone": "Already done",
+      "partlyDone": "Partly done",
+      "checkAll": "Tick all",
+      "date": "Date of these lessons",
+      "dateHint": "An approximate date is enough.",
+      "dateRequired": "Enter when these lessons were done: the date is not pre-filled, so they are not counted this month.",
+      "lessonDate": "Lesson date",
+      "step2Title": "The scores",
+      "step2Hint": "Leave empty for someone who was absent.",
+      "outOf": "/ {{max}}",
+      "maxHint": "At most {{max}}",
+      "sameForAll": "Same score for everyone",
+      "apply": "Apply",
+      "clear": "Clear",
+      "members": "With the app",
+      "withoutApp": "Without the app",
+      "addGuest": "Add a person without the app",
+      "noPeople": "No one in this assembly yet.",
+      "counter": "{{lessons}} lessons · {{scores}} scores",
+      "step3Title": "Save",
+      "summaryLine_one": "{{lesson}} · {{date}} · {{count}} person scored",
+      "summaryLine_other": "{{lesson}} · {{date}} · {{count}} people scored",
+      "next": "Next",
+      "back": "Back",
+      "save": "Save",
+      "saved": "Past progress saved",
+      "doneTitle": "All done",
+      "another": "Enter another unit",
+      "close": "Close",
+      "done": "Done",
+      "scoredCount_one": "{{count}} person scored",
+      "scoredCount_other": "{{count}} people scored"
+    },
+    "historicalBadge": "Past entry",
+    "historicalBanner": "Session entered as past progress — scores only.",
+    "deleteHistorical": "Delete",
+    "deleteHistoricalConfirm": "Delete the past entry for lesson {{lesson}}? The scores entered will be deleted.",
+    "historicalDeleted": "Past entry deleted",
+    "withoutAppBadge": "Without the app",
+    "withoutAppSection": "Without the app"
   },
   "offers": {
     "learnMore": "Learn more",

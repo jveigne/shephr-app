@@ -547,6 +547,14 @@ export default function StudySessionScreen() {
           </Text>
         </View>
 
+        {/* D-HIS-01 (JP 30/11) : séance saisie dans l'historique (TERMINEE, notes seules, aucun
+            rattrapage — RG-HIS-12) ; les copies papier se gèrent depuis les résultats (D-HIS-08 / 09). */}
+        {(s.historical ?? false) && (
+          <View style={styles.offline}>
+            <Ionicons name="time-outline" size={16} color={colors.moss} />
+            <Text style={styles.offlineText}>{t('study.historicalBanner')}</Text>
+          </View>
+        )}
         {offline && (
           <View style={styles.offline}>
             <Ionicons name="cloud-offline-outline" size={16} color={colors.earthDeep} />

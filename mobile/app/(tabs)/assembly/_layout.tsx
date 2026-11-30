@@ -9,6 +9,8 @@ export default function AssemblyLayout() {
       <Stack.Screen name="form" />
       <Stack.Screen name="meeting/[id]" />
       <Stack.Screen name="journal" />
+      {/* D-JRN-03 (JP 30/11) : gestion des personnes sans l'application. */}
+      <Stack.Screen name="guests" />
     </Stack>
   );
 }

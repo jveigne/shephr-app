@@ -90,6 +90,55 @@ export interface MeetingRequest {
   attendeeIds?: string[];
   moduleId?: string | null;
   chapterIds?: string[];
+  /**
+   * D-JRN-01 / RG-JRN-09 (JP 30/11) : personnes sans l'application cochées présentes (de CETTE
+   * assemblée). RG-JRN-10 : absent au PATCH = inchangé (anciens builds) — l'app à jour l'envoie
+   * toujours (`[]` pour vider).
+   */
+  guestIds?: string[];
+  /** D-JRN-08 (JP 30/11) : « Ce que nous avons fait en plus » (≤ 5 000) ; `""` vide, absent au PATCH = inchangé. */
+  notes?: string | null;
+  /** D-JRN-09 (JP 30/11) : sujets de prière, CONFIDENTIELS (≤ 5 000) ; `""` vide, absent au PATCH = inchangé. */
+  prayerTopics?: string | null;
+}
+
+// ─── Personnes sans l'application (lot JRN, JP 30/11 — contrat 30_11_2026/03 §4) ───────────────
+
+/** D-JRN-01 (JP 30/11) : type d'une personne sans l'application. */
+export type AssemblyGuestKind = 'FRERE' | 'INVITE';
+
+/**
+ * Mirrors com.excellence.back.assembly.AssemblyDtos.AssemblyGuestDto — D-JRN-01 / 04 (JP 30/11) :
+ * fiche PERSISTANTE de l'assemblée, recochée de réunion en réunion ; jamais un compte (pas de fiche
+ * Member Care, D-JRN-07). `deletable` = aucune présence, CR supprimés compris (RG-JRN-07).
+ */
+export interface AssemblyGuest {
+  id: string;
+  unitId: string;
+  displayName: string;
+  kind: AssemblyGuestKind;
+  archived: boolean;
+  attendanceCount: number;
+  lastAttendedDate: string | null;
+  deletable: boolean;
+  createdAt: string;
+}
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.AssemblyGuestRequest */
+export interface AssemblyGuestRequest {
+  displayName: string;
+  kind: AssemblyGuestKind;
+}
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.AssemblyGuestPatch — champ absent = inchangé. */
+export interface AssemblyGuestPatch {
+  displayName?: string;
+  kind?: AssemblyGuestKind;
+  archived?: boolean;
+}
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.MeetingGuestDto — instantané du nom et du type (RG-JRN-08). */
+export interface MeetingGuest {
+  guestId: string;
+  displayName: string;
+  kind: AssemblyGuestKind;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.MeetingSummary */
@@ -99,6 +148,7 @@ export interface MeetingSummary {
   unitName: string | null;
   meetingDate: string;
   breadBreaking: boolean;
+  /** D-JRN-05 (JP 30/11) : TOTAL des présents — comptes + personnes sans l'application (RG-JRN-15). */
   attendeeCount: number;
   moduleId: string | null;
   moduleName: string | null;
@@ -107,6 +157,10 @@ export interface MeetingSummary {
   chapters: TeachingChapter[];
   /** D-ASM-17 : le caller était coché présent. */
   attended: boolean;
+  /** D-JRN-05 (JP 30/11) : dont présents sans l'application. Absent d'un serveur antérieur → lu 0. */
+  withoutAppCount?: number;
+  /** D-JRN-05 (JP 30/11) : dont invités (`INVITE`, instantané). Absent d'un serveur antérieur → lu 0. */
+  invitedCount?: number;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.AttendeeDto — RG-ASM-07 : nom instantané. */
@@ -133,6 +187,14 @@ export interface MeetingDetail {
   createdAt: string | null;
   updatedById: string | null;
   updatedAt: string | null;
+  /** D-JRN-01 / RG-JRN-08 (JP 30/11) : présents sans l'application (instantanés). `attendees` = comptes seuls. */
+  guests: MeetingGuest[];
+  /** D-JRN-08 (JP 30/11) : « Ce que nous avons fait en plus » ; null si vide. */
+  notes: string | null;
+  /** D-JRN-09 / RG-JRN-14 (JP 30/11) : null si vide OU non lisible par le caller. */
+  prayerTopics: string | null;
+  /** RG-JRN-13 (JP 30/11) : dirigeant de l'assemblée ou compte coché présent — calculé PAR LE SERVEUR. */
+  prayerTopicsVisible: boolean;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.ModuleProgress — RG-ASM-08. */
@@ -162,13 +224,28 @@ export interface UnitProgress {
   modules: ModuleProgress[];
 }
 
-/** Codes 422 métier du lot L3, traduits sous `assemblyLife.errors.*`. */
+/** Codes 422 métier du lot L3 (+ lot JRN, JP 30/11, contrat §4.6 / §5.1), traduits sous `assemblyLife.errors.*`. */
 export const ASSEMBLY_ERROR_CODES = [
   'MEETING_ALREADY_EXISTS',
   'ATTENDEE_NOT_IN_ASSEMBLY',
   'CHAPTERS_FROM_SEVERAL_MODULES',
   'TEACHING_MODULE_INACTIVE',
+  'GUEST_NAME_INVALID',
+  'GUEST_ALREADY_EXISTS',
+  'GUEST_LIMIT_REACHED',
+  'GUEST_HAS_ATTENDANCES',
+  'GUEST_NOT_IN_ASSEMBLY',
+  'GUEST_ARCHIVED',
+  'MEETING_NOTES_TOO_LONG',
+  'MEETING_PRAYER_TOPICS_TOO_LONG',
 ];
+
+/** Traduit un refus 422 Vie d'assemblée (code dans `response.data.error`), sinon message serveur. */
+export function assemblyErrorMessage(e: any, t: (k: string) => string, fallback: string): string {
+  const code = e?.response?.data?.error;
+  if (code && ASSEMBLY_ERROR_CODES.includes(code)) return t(`assemblyLife.errors.${code}`);
+  return e?.response?.data?.message ?? fallback;
+}
 
 const BASE = '/api/church/assembly';
 
@@ -196,17 +273,54 @@ export async function listMeetings(unitId: string, year?: number): Promise<Meeti
 
 export async function createMeeting(unitId: string, payload: MeetingRequest): Promise<MeetingDetail> {
   const { data } = await apiClient.post<MeetingDetail>(`${BASE}/units/${unitId}/meetings`, payload);
-  return data;
+  return toMeetingDetail(data);
 }
 
 export async function getMeeting(id: string): Promise<MeetingDetail> {
   const { data } = await apiClient.get<MeetingDetail>(`${BASE}/meetings/${id}`);
-  return data;
+  return toMeetingDetail(data);
 }
 
 export async function updateMeeting(id: string, payload: MeetingRequest): Promise<MeetingDetail> {
   const { data } = await apiClient.patch<MeetingDetail>(`${BASE}/meetings/${id}`, payload);
+  return toMeetingDetail(data);
+}
+
+/** Contrat JRN §10 (JP 30/11) : robustesse face à un serveur antérieur au lot. */
+function toMeetingDetail(d: MeetingDetail): MeetingDetail {
+  const visible = d?.prayerTopicsVisible ?? false;
+  return {
+    ...d,
+    guests: d?.guests ?? [],
+    notes: d?.notes ?? null,
+    prayerTopics: visible ? (d?.prayerTopics ?? null) : null,
+    prayerTopicsVisible: visible,
+  };
+}
+
+/** D-JRN-01 (JP 30/11) : même lecture que le roster ; `includeArchived` pour l'écran de gestion. */
+export async function listAssemblyGuests(unitId: string, includeArchived = false): Promise<AssemblyGuest[]> {
+  const { data } = await apiClient.get<AssemblyGuest[]>(`${BASE}/units/${unitId}/guests`, {
+    params: { includeArchived },
+  });
+  return data ?? [];
+}
+
+/** D-JRN-02 / 03 (JP 30/11) : droit = écrire un CR de l'assemblée (canWrite). 201. */
+export async function createAssemblyGuest(unitId: string, body: AssemblyGuestRequest): Promise<AssemblyGuest> {
+  const { data } = await apiClient.post<AssemblyGuest>(`${BASE}/units/${unitId}/guests`, body);
   return data;
+}
+
+/** D-JRN-04 (JP 30/11) : renommer, changer le type, (dés)archiver — champ absent = inchangé. */
+export async function updateAssemblyGuest(guestId: string, body: AssemblyGuestPatch): Promise<AssemblyGuest> {
+  const { data } = await apiClient.patch<AssemblyGuest>(`${BASE}/guests/${guestId}`, body);
+  return data;
+}
+
+/** RG-JRN-07 (JP 30/11) : seulement sans aucune présence, sinon 422 `GUEST_HAS_ATTENDANCES`. */
+export async function deleteAssemblyGuest(guestId: string): Promise<void> {
+  await apiClient.delete(`${BASE}/guests/${guestId}`);
 }
 
 export async function deleteMeeting(id: string): Promise<void> {
@@ -259,12 +373,16 @@ export interface UnitMeetingStats {
   unitName: string;
   cityName: string | null;
   meetingCount: number;
-  /** Σ des présents de chaque réunion de la plage. */
+  /** Σ des présents de chaque réunion de la plage — D-JRN-05 (JP 30/11) : personnes sans l'application incluses. */
   attendanceTotal: number;
-  /** userId distincts présents sur la plage, dans CETTE assemblée. */
+  /** Présents distincts sur la plage, dans CETTE assemblée — comptes + personnes sans l'application (RG-JRN-16). */
   distinctAttendees: number;
   breadBreakingCount: number;
   lastMeetingDate: string | null;
+  /** RG-JRN-16 (JP 30/11) : Σ des présences sans l'application. Absent d'un serveur antérieur → 0. */
+  withoutAppTotal?: number;
+  /** RG-JRN-16 (JP 30/11) : Σ des présences `INVITE`. Absent d'un serveur antérieur → 0. */
+  invitedTotal?: number;
 }
 
 /** D-ASM-18 — `from`/`to` 'yyyy-MM-dd' inclus, au plus 366 jours (400 sinon). */
@@ -286,7 +404,12 @@ export interface MeetingSummaryLite {
   unitName: string | null;
   meetingDate: string;
   breadBreaking: boolean;
+  /** D-JRN-05 (JP 30/11) : total — comptes + personnes sans l'application ; jamais un nom (D-JRN-06). */
   attendeeCount: number;
+  /** D-JRN-05 (JP 30/11) : dont sans l'application. */
+  withoutAppCount: number;
+  /** D-JRN-05 (JP 30/11) : dont invités. */
+  invitedCount: number;
   moduleId: string | null;
   moduleName: string | null;
   bookTitle: string | null;
@@ -327,12 +450,17 @@ export async function listMeetingsInRange(
 /** Réunion consolidée : seul le NOMBRE de présents est gardé (O6) — les noms d'un serveur ancien sont jetés ici. */
 function toMeetingLite(m: any): MeetingSummaryLite {
   // D-FIX-2A (E-13) : un serveur antérieur envoie encore les identifiants d'auteur — jetés ici aussi.
+  // D-JRN-06 / D-JRN-09 (JP 30/11) : `guests`, `notes`, `prayerTopics` ne doivent pas transiter non plus.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { attendees, createdById, updatedById, ...rest } = m ?? {};
+  const { attendees, createdById, updatedById, guests, notes, prayerTopics, prayerTopicsVisible, ...rest } = m ?? {};
   return {
     ...rest,
     attendeeCount:
-      typeof m?.attendeeCount === 'number' ? m.attendeeCount : Array.isArray(attendees) ? attendees.length : 0,
+      typeof m?.attendeeCount === 'number'
+        ? m.attendeeCount
+        : (Array.isArray(attendees) ? attendees.length : 0) + (Array.isArray(guests) ? guests.length : 0),
+    withoutAppCount: typeof m?.withoutAppCount === 'number' ? m.withoutAppCount : 0,
+    invitedCount: typeof m?.invitedCount === 'number' ? m.invitedCount : 0,
     chapters: m?.chapters ?? [],
   } as MeetingSummaryLite;
 }
@@ -431,6 +559,11 @@ export interface StudySessionSummary {
   lastQuestionNumber?: string | null;
   /** D-ETU-40 (JP 23/10) : questions de la plage (jusqu'à la fin de la leçon avant la correction). */
   questionCount?: number;
+  /**
+   * D-HIS-01 (JP 30/11) : séance saisie dans l'historique (créée TERMINEE, notes seules). Absent
+   * = false (serveur antérieur au lot HIS) — lire `historical ?? false`.
+   */
+  historical?: boolean;
 }
 
 /**
@@ -591,7 +724,12 @@ export interface StudyAnswerView {
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyCopyView */
 export interface StudyCopyView {
   id: string;
-  userId: string;
+  /** D-HIS-09 (JP 30/11) : null pour une personne sans l'application (`guestId` renseigné). */
+  userId: string | null;
+  /** D-HIS-09 (JP 30/11) : personne sans l'application (lot JRN) ; null pour un compte. */
+  guestId?: string | null;
+  /** D-HIS-10 (JP 30/11) : `guestId != null` — absent = false. */
+  withoutApp?: boolean;
   displayName: string;
   source: StudyCopySource;
   score: number;
@@ -679,7 +817,12 @@ export interface StudyReviewRequest {
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyCopyResult */
 export interface StudyCopyResult {
   id: string;
-  userId: string;
+  /** D-HIS-09 (JP 30/11) : null pour une personne sans l'application — clé de liste = `id`. */
+  userId: string | null;
+  /** D-HIS-09 (JP 30/11) : personne sans l'application ; null pour un compte. */
+  guestId?: string | null;
+  /** D-HIS-10 (JP 30/11) : pastille « Sans l'application » — absent = false. */
+  withoutApp?: boolean;
   displayName: string;
   source: StudyCopySource;
   score: number;
@@ -704,6 +847,11 @@ export interface StudySessionResults {
   copies: StudyCopyResult[];
   /** Dirigeant seulement (sinon []) — pour « Ajouter une copie papier » (D-ETU-13). */
   withoutCopy: StudyRosterMember[];
+  /**
+   * D-HIS-09 / 10 (JP 30/11) : personnes sans l'application non archivées de l'assemblée sans copie
+   * dans la séance — dirigeant seulement ; absent (serveur antérieur) = [].
+   */
+  guestsWithoutCopy?: StudyRosterGuest[];
   /** RG-BER-13 (D-BER-07, JP 29/10) : copie papier / ajustement permis ; absent = vrai. */
   canPilot?: boolean;
 }
@@ -716,9 +864,13 @@ export interface StudyCopyDetail {
   questions: StudyQuestionView[];
 }
 
-/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyPaperCopyRequest */
+/**
+ * Mirrors com.excellence.back.assembly.AssemblyDtos.StudyPaperCopyRequest — D-HIS-09 (JP 30/11) :
+ * exactement un de `userId` / `guestId` (sinon 400 STUDY_PERSON_INVALID).
+ */
 export interface StudyPaperCopyRequest {
-  userId: string;
+  userId?: string;
+  guestId?: string;
   score: number;
 }
 
@@ -783,7 +935,12 @@ export interface StudyModuleProgress {
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyPersonProgress — D-ETU-10, toutes assemblées confondues. */
 export interface StudyPersonProgress {
-  userId: string;
+  /** D-HIS-09 (JP 30/11) : null pour une personne sans l'application (`GET /guests/{id}/progress`). */
+  userId: string | null;
+  /** D-HIS-09 (JP 30/11) : personne sans l'application ; null pour un compte. */
+  guestId?: string | null;
+  /** D-HIS-10 (JP 30/11) : absent = false. */
+  withoutApp?: boolean;
   fullName: string;
   modules: StudyModuleProgress[];
 }
@@ -813,6 +970,11 @@ export interface StudyUnitModuleProgress {
   lastSessionAt: string | null;
   /** Répondants actuels ∪ comptes ayant une copie ; [] dans la vue d'ensemble. */
   members: StudyMemberRow[];
+  /**
+   * D-HIS-10 (JP 30/11) : personnes sans l'application de l'assemblée — dirigeant de l'assemblée
+   * seulement (sinon []) ; absent (serveur antérieur) = [].
+   */
+  guests?: StudyGuestRow[];
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyUnitProgress */
@@ -856,6 +1018,15 @@ export const STUDY_ERROR_CODES = [
   'STUDY_CATCH_UP_EMPTY',
   // D-ETU-48 (JP 23/10, avenant 05 §8) : copie papier refusée en REPONSES_OUVERTES
   'STUDY_PAPER_COPY_TOO_EARLY',
+  // D-HIS-01..09 (JP 30/11, contrat 30_11_2026/04 §5.1.3) : historique et personnes sans l'application
+  'STUDY_PERSON_INVALID',
+  'STUDY_HISTORY_DUPLICATE_LESSON',
+  'STUDY_HISTORY_DATE_INVALID',
+  'STUDY_HISTORY_LESSON_ALREADY_DONE',
+  'STUDY_HISTORY_DUPLICATE_PERSON',
+  'STUDY_SESSION_NOT_HISTORICAL',
+  'GUEST_NOT_IN_ASSEMBLY',
+  'GUEST_ARCHIVED',
   'UNAUTHORIZED_ACCESS',
   'RESOURCE_NOT_FOUND',
   'MODULE_ACCESS_DENIED',
@@ -1046,6 +1217,52 @@ export async function getMyStudyProgress(): Promise<StudyPersonProgress> {
 /** §4.8 — progression d'un membre (dirigeant ou lecteur de son assemblée courante). */
 export async function getMemberStudyProgress(userId: string): Promise<StudyPersonProgress> {
   const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/members/${userId}/progress`);
+  return data;
+}
+
+// ─── Historique et personnes sans l'application — lot HIS (JP 30/11, contrat 30_11_2026/04) ─────
+// D-HIS-01 (JP 30/11) : une leçon déjà faite = une séance « historique » créée TERMINEE, couvrant
+// toute la leçon, avec une copie PAPIER (note seule) par personne notée. Écritures de PILOTAGE
+// (requirePilot, D-BER-02 / 06) : 403 enrichi HIERARCHIE_SUIVI → CalebAssemblyLock, jamais un toast.
+
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyHistoryScore — exactement un de userId / guestId (RG-HIS-07). */
+export interface StudyHistoryScore { userId?: string; guestId?: string; score: number }
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyHistoryLesson — date locale YYYY-MM-DD (RG-HIS-05). */
+export interface StudyHistoryLesson { chapterId: string; date: string; scores: StudyHistoryScore[] }
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyHistoryRequest — 1 à 30 leçons (RG-HIS-01). */
+export interface StudyHistoryRequest { lessons: StudyHistoryLesson[] }
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyHistoryResult */
+export interface StudyHistoryResult { unitId: string; sessions: StudySessionSummary[] }
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyRosterGuest */
+export interface StudyRosterGuest { guestId: string; fullName: string; kind: AssemblyGuestKind }
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyHistoryPeople */
+export interface StudyHistoryPeople { members: StudyRosterMember[]; guests: StudyRosterGuest[] }
+/** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyGuestRow */
+export interface StudyGuestRow {
+  guestId: string; fullName: string; kind: AssemblyGuestKind; archived: boolean;
+  lessonsDone: number; score: number | null; maxScore: number | null;
+}
+
+/** D-HIS-01..07 (JP 30/11) — `POST /units/{unitId}/history` : saisie atomique (§5.1). */
+export async function recordStudyHistory(unitId: string, body: StudyHistoryRequest): Promise<StudyHistoryResult> {
+  const { data } = await apiClient.post<StudyHistoryResult>(`${STUDY}/units/${unitId}/history`, body);
+  return { unitId: data?.unitId ?? unitId, sessions: data?.sessions ?? [] };
+}
+
+/** D-HIS-04 (JP 30/11) — `GET /units/{unitId}/history/people` : comptes répondants + personnes sans l'application. */
+export async function getStudyHistoryPeople(unitId: string): Promise<StudyHistoryPeople> {
+  const { data } = await apiClient.get<StudyHistoryPeople>(`${STUDY}/units/${unitId}/history/people`);
+  return { members: data?.members ?? [], guests: data?.guests ?? [] };
+}
+
+/** D-HIS-08 (JP 30/11) — `DELETE /sessions/{id}/history` : séance historique seulement (sinon 422 STUDY_SESSION_NOT_HISTORICAL). */
+export async function deleteHistoricalStudySession(sessionId: string): Promise<void> {
+  await apiClient.delete(`${STUDY}/sessions/${sessionId}/history`);
+}
+
+/** D-HIS-10 (JP 30/11) — `GET /guests/{guestId}/progress` : dirigeants de l'assemblée seulement. */
+export async function getGuestStudyProgress(guestId: string): Promise<StudyPersonProgress> {
+  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/guests/${guestId}/progress`);
   return data;
 }
 

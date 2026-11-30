@@ -31,6 +31,15 @@
 //      « partie 2, chapitres 12 et 13 » ; plusieurs parties : « partie 1, chapitre 20 ; partie 2, chapitre 1 » ;
 //    - « *Assemblée de maison » ouvre un gras WhatsApp sans le fermer : reproduit tel quel
 //      (❓ à confirmer JP, §5.4).
+//
+//  Lot « JRN » (JP 30/11, contrat `30_11_2026/03_Contrat_Journal_Sans_App_Notes_Priere.md` §6) — même
+//  construction que `mobile/utils/meetingReport.ts`, au caractère près :
+//    - D-JRN-05 : le nombre compte comptes + personnes sans l'application ; si des invités, ligne
+//      « - Dont invités : N » juste après ; noms triés ENSEMBLE, l'invité suffixé « (invité) » ;
+//      un FRERE sans l'application est dans `attendeeNames`, sans suffixe ;
+//    - D-JRN-08 : notes non vides → ligne vide, « Ce que nous avons fait en plus: », puis chaque ligne ;
+//    - D-JRN-10 : les sujets de prière ne sont JAMAIS dans ce texte (❓ Q1 à JP).
+//  Sans invité ni notes, le texte est identique à celui d'avant le lot.
 // ---------------------------------------------------------------------------------------------
 
 /** Sous-ensemble de la signature i18next utilisé ici (interpolation `{{x}}`, sans échappement). */
@@ -40,8 +49,16 @@ export interface MeetingReportInput {
   /** LocalDate « yyyy-MM-dd ». */
   meetingDate: string;
   unitName: string;
-  /** Noms des présents (instantané RG-ASM-07 ou roster) ; l'ordre n'importe pas, on trie. */
+  /**
+   * Noms des présents (instantané RG-ASM-07 ou roster) ; l'ordre n'importe pas, on trie.
+   * D-JRN-05 (JP 30/11) : comptes cochés + personnes sans l'application `FRERE` cochées.
+   */
   attendeeNames: string[];
+  /** D-JRN-05 (JP 30/11) : noms des présents INVITÉS sans l'application (instantanés) ; les FRERE sans
+   *  l'application vont dans `attendeeNames` avec les comptes. */
+  invitedNames: string[];
+  /** D-JRN-08 (JP 30/11) : « Ce que nous avons fait en plus », texte brut ; null / vide = bloc omis. */
+  notes: string | null;
   breadBreaking: boolean;
   /** Titre du livre du module lu ; ignoré sans chapitre. */
   bookTitle: string | null;
@@ -92,9 +109,11 @@ export function buildMeetingReport(
   options: { includeAttendees: boolean },
   t: Translate,
 ): string {
-  const names = [...input.attendeeNames].sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: 'base' }),
-  );
+  // D-JRN-05 (JP 30/11) : comptes, frères et invités sans l'application triés ENSEMBLE.
+  const names = [
+    ...input.attendeeNames.map((name) => ({ name, invited: false })),
+    ...input.invitedNames.map((name) => ({ name, invited: true })),
+  ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 
   const lines: string[] = [
     t('assembly.report.title', { date: formatMeetingDate(input.meetingDate) }),
@@ -102,8 +121,13 @@ export function buildMeetingReport(
     '',
     t('assembly.report.countLine', { n: names.length }),
   ];
+  if (input.invitedNames.length > 0) {
+    lines.push(t('assembly.report.invitedCountLine', { n: input.invitedNames.length }));
+  }
   if (options.includeAttendees) {
-    for (const name of names) lines.push(t('assembly.report.attendeeLine', { name }));
+    for (const { name, invited } of names) {
+      lines.push(t(invited ? 'assembly.report.invitedAttendeeLine' : 'assembly.report.attendeeLine', { name }));
+    }
   }
   lines.push('', '', t('assembly.report.doneTitle'), '');
   lines.push(
@@ -115,5 +139,15 @@ export function buildMeetingReport(
   if (chapters && input.bookTitle) {
     lines.push(t('assembly.report.readingLine', { book: input.bookTitle, chapters }));
   }
+  // D-JRN-08 (JP 30/11) : chaque ligne des notes telle quelle (lignes vides internes gardées).
+  const notes = normalizeNotes(input.notes);
+  if (notes) {
+    lines.push('', t('assembly.report.notesTitle'), ...notes.split('\n'));
+  }
   return lines.join('\n');
+}
+
+/** RG-JRN-11 (JP 30/11) : `\r\n` / `\r` → `\n`, puis `trim()` — même normalisation que le serveur. */
+export function normalizeNotes(text: string | null | undefined): string {
+  return (text ?? '').replace(/\r\n?/g, '\n').trim();
 }

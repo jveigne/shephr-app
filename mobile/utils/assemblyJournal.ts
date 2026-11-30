@@ -17,6 +17,10 @@
  *   généré depuis la Hiérarchie — que des nombres, JAMAIS la liste des présents. Depuis O6 (plan
  *   27/10 `05_Plan_Offres_Caleb_Nehemie.md`, P-03), le serveur ne renvoie d'ailleurs plus que le
  *   nombre (`MeetingSummaryLite.attendeeCount`) : aucun nom n'arrive jusqu'ici.
+ * - Lot JRN (JP 30/11, contrat `30_11_2026/03` §7) : journal d'UNE assemblée — présents = comptes +
+ *   personnes sans l'application (D-JRN-05), noms triés ensemble, invité suffixé « (invité) »,
+ *   « dont N invités », ligne « En plus » (notes, D-JRN-08) ; JAMAIS les sujets de prière (D-JRN-09).
+ *   Journal consolidé : `attendeeCount` déjà total, « · dont N invités » seulement — aucun nom (D-JRN-06).
  */
 import type { MeetingDetail, MeetingSummaryLite, UnitMeetingStats } from '@/services/assemblyApi';
 import { colors } from '@/theme/colors';
@@ -126,6 +130,7 @@ const JOURNAL_CSS = `
   th { text-align: left; vertical-align: top; width: 32%; font-weight: 600; color: ${colors.ink2}; padding: 3px 8px 3px 0; font-size: 10pt; }
   td { vertical-align: top; padding: 3px 0; }
   .names { font-size: 9.5pt; color: ${colors.ink2}; margin-top: 2px; line-height: 1.45; }
+  .notes { white-space: pre-wrap; }
 `;
 
 const stat = (value: string | number, label: string) =>
@@ -153,7 +158,8 @@ export function buildJournalHtml(input: JournalInput, t: Translate): string {
   const tj = (k: string, o?: Record<string, unknown>) => t(`assemblyLife.journal.${k}`, o);
   const meetings = [...input.meetings].sort((a, b) => a.meetingDate.localeCompare(b.meetingDate));
   const count = meetings.length;
-  const totalPresent = meetings.reduce((s, m) => s + m.attendees.length, 0);
+  // D-JRN-05 (JP 30/11) : les personnes sans l'application comptent dans les présents.
+  const totalPresent = meetings.reduce((s, m) => s + m.attendees.length + (m.guests ?? []).length, 0);
   const avg = count === 0 ? 0 : Math.round((totalPresent / count) * 10) / 10;
   const bread = meetings.filter((m) => m.breadBreaking).length;
 
@@ -174,7 +180,16 @@ export function buildJournalHtml(input: JournalInput, t: Translate): string {
 
   const meetingBlocks = meetings
     .map((m) => {
-      const names = m.attendees.map((a) => a.displayName).sort(byName);
+      // D-JRN-05 (JP 30/11) : comptes et personnes sans l'application triés ensemble ; invité suffixé.
+      const guests = m.guests ?? [];
+      const invited = guests.filter((g) => g.kind === 'INVITE').length;
+      const names = [
+        ...m.attendees.map((a) => ({ name: a.displayName, invited: false })),
+        ...guests.map((g) => ({ name: g.displayName, invited: g.kind === 'INVITE' })),
+      ]
+        .sort((a, b) => byName(a.name, b.name))
+        .map((e) => (e.invited ? `${e.name} ${tj('invitedMark')}` : e.name));
+      const notes = (m.notes ?? '').replace(/\r\n?/g, '\n').trim();
       const book = m.bookTitle || m.moduleName;
       const reading =
         book && m.chapters.length > 0
@@ -185,6 +200,8 @@ export function buildJournalHtml(input: JournalInput, t: Translate): string {
         <h3>${esc(fmtIsoDay(m.meetingDate, t))}</h3>
         <table>
           <tr><th>${esc(tj('attendees'))}</th><td>${names.length}${
+            invited > 0 ? ` · ${esc(tj('invitedSuffix', { count: invited }))}` : ''
+          }${
             input.includeAttendees && names.length > 0
               ? `<div class="names">${names.map(esc).join(' · ')}</div>`
               : ''
@@ -192,7 +209,9 @@ export function buildJournalHtml(input: JournalInput, t: Translate): string {
           <tr><th>${esc(tj('breadBreaking'))}</th><td>${esc(
             t(m.breadBreaking ? 'assemblyLife.report.yes' : 'assemblyLife.report.no'),
           )}</td></tr>
-          <tr><th>${esc(tj('reading'))}</th><td>${reading}</td></tr>
+          <tr><th>${esc(tj('reading'))}</th><td>${reading}</td></tr>${
+            notes ? `\n          <tr><th>${esc(tj('notes'))}</th><td class="notes">${esc(notes)}</td></tr>` : ''
+          }
         </table>
       </section>`;
     })
@@ -309,7 +328,9 @@ export function buildConsolidatedJournalHtml(input: ConsolidatedJournalInput, t:
         <section class="meeting">
           <h4>${esc(fmtIsoDay(m.meetingDate, t))}</h4>
           <table>
-            <tr><th>${esc(tj('attendees'))}</th><td>${m.attendeeCount}</td></tr>
+            <tr><th>${esc(tj('attendees'))}</th><td>${m.attendeeCount}${
+              (m.invitedCount ?? 0) > 0 ? ` · ${esc(tj('invitedSuffix', { count: m.invitedCount }))}` : ''
+            }</td></tr>
             <tr><th>${esc(tj('breadBreaking'))}</th><td>${esc(
               t(m.breadBreaking ? 'assemblyLife.report.yes' : 'assemblyLife.report.no'),
             )}</td></tr>

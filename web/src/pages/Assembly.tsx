@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,23 +20,29 @@ import { Icon } from '../components/Icon';
 import { useToast } from '../components/Toast';
 import { YearPicker } from '../components/YearPicker';
 import { HierarchyLockedCompact, useCalebLockedAssemblies } from '../components/LockedFeature';
+import { AssemblyGuestFormModal, useGuestErrorHandler } from '../components/AssemblyGuestFormModal';
 import { useAuth } from '../hooks/useAuth';
 import { getAccessibleModules, hasMinistryAccess } from '../services/authApi';
 import { hierarchyAccessDenied, type ModuleAccessDeniedDetails } from '../services/entitlementsApi';
 import {
   createMeeting,
+  deleteAssemblyGuest,
   deleteMeeting,
   getMeeting,
   getMyMeetings,
   getMyProgress,
   getRoster,
   getUnitProgress,
+  listAssemblyGuests,
   listAssemblyUnits,
   listMeetings,
   listProgress,
   listStudySessions,
   listTeachingModules,
+  updateAssemblyGuest,
   updateMeeting,
+  type AssemblyGuest,
+  type AssemblyGuestKind,
   type AssemblyUnit,
   type Chapter,
   type MeetingDetail,
@@ -48,7 +54,7 @@ import {
 } from '../services/assemblyApi';
 import { FEATURES } from '../config/features';
 import { toLocalDate } from '../utils/format';
-import { buildMeetingReport, formatChapters, formatMeetingDate, type Translate } from '../utils/meetingReport';
+import { buildMeetingReport, formatChapters, formatMeetingDate, normalizeNotes, type Translate } from '../utils/meetingReport';
 import {
   PERIODICITIES,
   buildJournalHtml,
@@ -92,7 +98,15 @@ function partsOf(chapters: Chapter[]): Part[] {
 //  d'avance pour une assemblée que le compte dirige (`DIRIGEANT_UNITE`, `useCalebLockedAssemblies`)
 //  mais que `/units` ne renvoie pas, et sur tout 403 `MODULE_ACCESS_DENIED` `HIERARCHIE_SUIVI` (droit expiré entre-temps) — jamais
 //  un toast.
+//  Lot « JRN » (JP 30/11, contrat `30_11_2026/03_Contrat_Journal_Sans_App_Notes_Priere.md` §8.1) :
+//  personnes SANS L'APPLICATION (D-JRN-01, fiche persistante de l'assemblée, Frère | Invité) cochées
+//  dans le CR, ajoutées depuis le formulaire ou gérées dans `AssemblyGuestsModal` (droit = `canWrite`,
+//  D-JRN-02) ; notes du CR (D-JRN-08) et sujets de prière CONFIDENTIELS (D-JRN-09 : affichés seulement
+//  si le serveur dit `prayerTopicsVisible`, jamais dans le texte copiable ni un journal — D-JRN-10).
 // ---------------------------------------------------------------------------------------------
+
+/** RG-JRN-11 (JP 30/11) : longueur maximale des notes et des sujets de prière. */
+const MEETING_TEXT_MAX = 5000;
 
 /** D-OFF-02 (JP 27/10) : remonte un 403 `HIERARCHIE_SUIVI` d'une assemblée vers la page (verrou Caleb). */
 type OnLocked = (unitId: string, denied: ModuleAccessDeniedDetails) => void;
@@ -323,6 +337,8 @@ function MeetingsTab({ unit, onOpen, onLocked }: { unit: AssemblyUnit; onOpen: (
   // n°3 — D-WEB-01) : même règle que le mobile (`!isMember`), donc jamais pour le simple membre
   // qui lit son assemblée (/my-assembly, D-ASM-17).
   const [journalOpen, setJournalOpen] = useState(false);
+  // D-JRN-02 (JP 30/11) : gestion des personnes sans l'application, pour qui écrit les CR.
+  const [guestsOpen, setGuestsOpen] = useState(false);
 
   // D-ASM-17 : CR des réunions suivies dans une assemblée quittée depuis.
   const myMeetingsQ = useQuery({
@@ -339,7 +355,18 @@ function MeetingsTab({ unit, onOpen, onLocked }: { unit: AssemblyUnit; onOpen: (
   };
   const cols: Column<MeetingSummary>[] = [
     { label: t('assembly.colDate'), render: (m) => <span style={{ fontWeight: 500 }}>{fmtDate(m.meetingDate)}</span> },
-    { label: t('assembly.colAttendees'), render: (m) => <span>{m.attendeeCount}</span> },
+    {
+      label: t('assembly.colAttendees'),
+      // D-JRN-05 (JP 30/11) : `attendeeCount` = total (comptes + sans l'application) ; « dont N invités ».
+      render: (m) => (
+        <span>
+          {m.attendeeCount}
+          {m.invitedCount > 0 && (
+            <span style={{ color: 'var(--ink-500)', fontSize: 12.5 }}> · {t('assembly.invitedSuffix', { count: m.invitedCount })}</span>
+          )}
+        </span>
+      ),
+    },
     {
       label: t('assembly.colBread'),
       render: (m) => (m.breadBreaking ? <Badge tone="ok">{t('common.yes')}</Badge> : <Badge tone="gray">{t('common.no')}</Badge>),
@@ -376,18 +403,25 @@ function MeetingsTab({ unit, onOpen, onLocked }: { unit: AssemblyUnit; onOpen: (
         <span style={{ color: 'var(--ink-500)', fontSize: 13 }}>
           {t('assembly.meetingCount', { count: rows.length })}
         </span>
-        {!unit.member && (
-          <Button
-            size="sm"
-            iconL={<Icon name="fileText" size={14} />}
-            onClick={() => setJournalOpen(true)}
-            style={{ marginLeft: 'auto' }}
-          >
-            {t('assembly.journal.open')}
-          </Button>
+        {(unit.canWrite || !unit.member) && (
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {unit.canWrite && (
+              <Button size="sm" iconL={<Icon name="users" size={14} />} onClick={() => setGuestsOpen(true)}>
+                {t('assembly.guests.manage')}
+              </Button>
+            )}
+            {!unit.member && (
+              <Button size="sm" iconL={<Icon name="fileText" size={14} />} onClick={() => setJournalOpen(true)}>
+                {t('assembly.journal.open')}
+              </Button>
+            )}
+          </div>
         )}
       </div>
       {!unit.member && journalOpen && <UnitJournalModal unit={unit} onClose={() => setJournalOpen(false)} onLocked={onLocked} />}
+      {unit.canWrite && guestsOpen && (
+        <AssemblyGuestsModal unit={unit} onClose={() => setGuestsOpen(false)} onLocked={onLocked} />
+      )}
       {meetingsQ.isLoading ? (
         <p style={{ color: 'var(--ink-500)' }}>{t('common.loading')}</p>
       ) : (
@@ -625,7 +659,13 @@ function MeetingEditor({
     queryKey: ['assembly', 'progress', unit.id],
     queryFn: () => getUnitProgress(unit.id),
   });
-  useCalebLock(unit.id, [detailQ.error, rosterQ.error, progressQ.error], onLocked);
+  // D-JRN-01 / RG-JRN-06 (JP 30/11) : personnes sans l'application NON archivées, proposées à cocher.
+  const guestsQ = useQuery({
+    queryKey: ['assembly', 'guests', unit.id],
+    queryFn: () => listAssemblyGuests(unit.id),
+    enabled: !readOnly && (isNew || detail != null),
+  });
+  useCalebLock(unit.id, [detailQ.error, rosterQ.error, progressQ.error, guestsQ.error], onLocked);
 
   const [date, setDate] = useState(todayIso());
   const [attendeeIds, setAttendeeIds] = useState<string[]>([]);
@@ -635,6 +675,11 @@ function MeetingEditor({
   const [includeAttendees, setIncludeAttendees] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [initialized, setInitialized] = useState(isNew);
+  // Lot JRN (JP 30/11) : présents sans l'application, notes (D-JRN-08), sujets de prière (D-JRN-09).
+  const [guestIds, setGuestIds] = useState<string[]>([]);
+  const [notes, setNotes] = useState('');
+  const [prayerTopics, setPrayerTopics] = useState('');
+  const [addGuestOpen, setAddGuestOpen] = useState(false);
 
   // Réunion existante : on remplit le formulaire une seule fois, à l'arrivée du détail.
   useEffect(() => {
@@ -644,6 +689,9 @@ function MeetingEditor({
     setBread(detail.breadBreaking);
     setModuleId(detail.moduleId ?? '');
     setChapterIds(detail.chapters.map((c) => c.id));
+    setGuestIds(detail.guests.map((g) => g.guestId));
+    setNotes(detail.notes ?? '');
+    setPrayerTopics(detail.prayerTopics ?? '');
     setInitialized(true);
   }, [detail, initialized]);
 
@@ -682,6 +730,8 @@ function MeetingEditor({
     if (!isNew || readOnly || touched || !studySessionsQ.data) return;
     const session = studySessionsQ.data.find(
       (s) =>
+        // RG-HIS-22 (JP 30/11) : une séance historique n'est jamais proposée (sa date n'est pas une réunion).
+        !s.historical &&
         toLocalDate(new Date(s.openedAt)) === date &&
         activeModules.some((m) => m.id === s.moduleId && m.chapters.some((c) => c.id === s.chapterId)),
     );
@@ -738,6 +788,24 @@ function MeetingEditor({
     return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [detail, rosterQ.data, readOnly]);
 
+  // D-JRN-04 / RG-JRN-08 (JP 30/11) : personnes sans l'application possibles = celles déjà présentes
+  // dans ce CR (INSTANTANÉ du nom et du type, même archivées) + les non archivées de l'assemblée (nom et
+  // type actuels). En lecture seule : les présentes du CR seulement.
+  const guestPeople = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string; kind: AssemblyGuestKind }>();
+    for (const g of detail?.guests ?? []) byId.set(g.guestId, { id: g.guestId, name: g.displayName, kind: g.kind });
+    if (!readOnly) {
+      for (const g of guestsQ.data ?? []) {
+        if (!g.archived && !byId.has(g.id)) byId.set(g.id, { id: g.id, name: g.displayName, kind: g.kind });
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }, [detail, guestsQ.data, readOnly]);
+  const checkedGuests = guestPeople.filter((g) => guestIds.includes(g.id));
+  const invitedChecked = checkedGuests.filter((g) => g.kind === 'INVITE').length;
+  /** RG-JRN-13 (JP 30/11) : un CR existant dont le serveur cache les sujets n'en montre ni n'en envoie. */
+  const prayerEditable = isNew || (detail?.prayerTopicsVisible ?? false);
+
   const readSet = useMemo(() => {
     const p = progressQ.data?.modules.find((m) => m.moduleId === moduleId);
     return new Set(p?.readChapterIds ?? []);
@@ -749,10 +817,17 @@ function MeetingEditor({
     {
       meetingDate: date,
       unitName: detail?.unitName ?? unit.name,
-      attendeeNames: people.filter((p) => attendeeIds.includes(p.id)).map((p) => p.name),
+      // D-JRN-05 (JP 30/11) : un FRERE sans l'application est listé avec les comptes ; l'INVITE à part.
+      attendeeNames: [
+        ...people.filter((p) => attendeeIds.includes(p.id)).map((p) => p.name),
+        ...checkedGuests.filter((g) => g.kind === 'FRERE').map((g) => g.name),
+      ],
+      invitedNames: checkedGuests.filter((g) => g.kind === 'INVITE').map((g) => g.name),
       breadBreaking: bread,
       bookTitle: module?.bookTitle ?? null,
       chapters: selectedChapters,
+      // D-JRN-08 : notes incluses ; D-JRN-10 : sujets de prière JAMAIS passés au texte copiable.
+      notes,
     },
     { includeAttendees },
     t as unknown as Translate,
@@ -763,6 +838,8 @@ function MeetingEditor({
     qc.invalidateQueries({ queryKey: ['assembly', 'progress'] });
     qc.invalidateQueries({ queryKey: ['assembly', 'progress-all'] });
     if (meetingId) qc.invalidateQueries({ queryKey: ['assembly', 'meeting', meetingId] });
+    // D-JRN-04 : compteurs de présences des personnes sans l'application.
+    qc.invalidateQueries({ queryKey: ['assembly', 'guests', unit.id] });
   };
 
   const onError = (err: unknown) => {
@@ -790,6 +867,11 @@ function MeetingEditor({
         attendeeIds,
         moduleId: selectedChapters.length > 0 ? moduleId || null : null,
         chapterIds: selectedChapters.map((c) => c.id),
+        // RG-JRN-10 (JP 30/11) : le web envoie toujours ces champs ([] / "" pour vider) — sauf les sujets
+        // d'un CR que le serveur ne nous laisse pas lire (absent = inchangé, jamais effacés à l'aveugle).
+        guestIds: checkedGuests.map((g) => g.id),
+        notes: normalizeNotes(notes),
+        ...(prayerEditable ? { prayerTopics: normalizeNotes(prayerTopics) } : {}),
       };
       return isNew ? createMeeting(unit.id, body) : updateMeeting(meetingId as string, body);
     },
@@ -886,7 +968,14 @@ function MeetingEditor({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                   <strong style={{ fontSize: 13 }}>
-                    {t('assembly.attendees', { n: attendeeIds.length })}
+                    {/* D-JRN-05 (JP 30/11) : comptes + personnes sans l'application. */}
+                    {t('assembly.attendees', { n: attendeeIds.length + checkedGuests.length })}
+                    {invitedChecked > 0 && (
+                      <span style={{ fontWeight: 400, color: 'var(--ink-500)' }}>
+                        {' · '}
+                        {t('assembly.invitedSuffix', { count: invitedChecked })}
+                      </span>
+                    )}
                   </strong>
                   {!readOnly && people.length > 0 && (
                     <Button
@@ -901,10 +990,33 @@ function MeetingEditor({
                 </div>
                 {!readOnly && rosterQ.isLoading ? (
                   <p style={{ color: 'var(--ink-500)', margin: 0 }}>{t('common.loading')}</p>
+                ) : readOnly ? (
+                  people.length + guestPeople.length === 0 ? (
+                    <p style={{ color: 'var(--ink-400)', margin: 0, fontSize: 13 }}>{t('assembly.noRoster')}</p>
+                  ) : (
+                    // §8.1 (JP 30/11) : comptes et personnes sans l'application mélangés par nom ; invité + pastille.
+                    <div style={{ fontSize: 13.5, lineHeight: 1.8 }}>
+                      {[
+                        ...people.map((p) => ({ key: `u-${p.id}`, name: p.name, invited: false })),
+                        ...guestPeople.map((g) => ({ key: `g-${g.id}`, name: g.name, invited: g.kind === 'INVITE' })),
+                      ]
+                        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+                        .map((p, i, all) => (
+                          <span key={p.key}>
+                            {p.name}
+                            {p.invited && (
+                              <>
+                                {' '}
+                                <Badge tone="earth">{t('assembly.guests.kindINVITE')}</Badge>
+                              </>
+                            )}
+                            {i < all.length - 1 && ', '}
+                          </span>
+                        ))}
+                    </div>
+                  )
                 ) : people.length === 0 ? (
                   <p style={{ color: 'var(--ink-400)', margin: 0, fontSize: 13 }}>{t('assembly.noRoster')}</p>
-                ) : readOnly ? (
-                  <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>{people.map((p) => p.name).join(', ')}</div>
                 ) : (
                   <div
                     style={{
@@ -936,6 +1048,62 @@ function MeetingEditor({
                   </div>
                 )}
               </div>
+
+              {/* D-JRN-01 / D-JRN-03 (JP 30/11) : personnes sans l'application (« Tout cocher » ne les coche pas). */}
+              {!readOnly && (
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13 }}>{t('assembly.guests.sectionTitle')}</strong>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      style={{ marginLeft: 'auto' }}
+                      iconL={<Icon name="plus" size={13} />}
+                      onClick={() => setAddGuestOpen(true)}
+                    >
+                      {t('assembly.guests.add')}
+                    </Button>
+                  </div>
+                  {guestsQ.isLoading ? (
+                    <p style={{ color: 'var(--ink-500)', margin: 0 }}>{t('common.loading')}</p>
+                  ) : guestPeople.length === 0 ? (
+                    <p style={{ color: 'var(--ink-400)', margin: 0, fontSize: 13 }}>{t('assembly.guests.empty')}</p>
+                  ) : (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                        gap: 6,
+                        maxHeight: 180,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      {guestPeople.map((g) => (
+                        <label
+                          key={g.id}
+                          style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, cursor: 'pointer' }}
+                          onClick={(e) => {
+                            if ((e.target as HTMLElement).closest('.checkbox')) return;
+                            setGuestIds((ids) => toggleId(ids, g.id));
+                          }}
+                        >
+                          <Checkbox
+                            checked={guestIds.includes(g.id)}
+                            onChange={() => setGuestIds((ids) => toggleId(ids, g.id))}
+                          />
+                          <span>{g.name}</span>
+                          <Badge tone={g.kind === 'INVITE' ? 'earth' : 'green'}>
+                            {t(`assembly.guests.kind${g.kind}`)}
+                          </Badge>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--ink-500)', lineHeight: 1.45 }}>
+                    {t('assembly.guests.addHint')}
+                  </p>
+                </div>
+              )}
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <Toggle checked={bread} onChange={(v) => !readOnly && setBread(v)} label={t('assembly.breadBreaking')} />
@@ -1020,6 +1188,56 @@ function MeetingEditor({
                   ))}
                 </div>
               )}
+
+              {/* D-JRN-08 (JP 30/11) : « Ce que nous avons fait en plus », lisible par tout lecteur du CR. */}
+              {readOnly ? (
+                detail?.notes && (
+                  <div>
+                    <strong style={{ fontSize: 13 }}>{t('assembly.notes')}</strong>
+                    <div style={{ marginTop: 4, fontSize: 13.5, whiteSpace: 'pre-wrap', color: 'var(--ink-700)' }}>
+                      {detail.notes}
+                    </div>
+                  </div>
+                )
+              ) : (
+                <MeetingTextArea
+                  label={t('assembly.notes')}
+                  value={notes}
+                  onChange={setNotes}
+                  placeholder={t('assembly.notesPlaceholder')}
+                />
+              )}
+
+              {/* D-JRN-09 / RG-JRN-13 (JP 30/11) : sujets de prière CONFIDENTIELS — affichés seulement si le
+                  serveur dit `prayerTopicsVisible` (dirigeants de l'assemblée, présents cochés). */}
+              {readOnly ? (
+                detail?.prayerTopicsVisible && detail.prayerTopics && (
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Icon name="lock" size={13} />
+                      <strong style={{ fontSize: 13 }}>{t('assembly.prayerTopics')}</strong>
+                      <Badge tone="gray">{t('assembly.prayerTopicsConfidential')}</Badge>
+                    </div>
+                    <div style={{ marginTop: 4, fontSize: 13.5, whiteSpace: 'pre-wrap', color: 'var(--ink-700)' }}>
+                      {detail.prayerTopics}
+                    </div>
+                  </div>
+                )
+              ) : (
+                prayerEditable && (
+                  <MeetingTextArea
+                    label={t('assembly.prayerTopics')}
+                    value={prayerTopics}
+                    onChange={setPrayerTopics}
+                    hint={
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Icon name="lock" size={12} />
+                        {t('assembly.prayerTopicsHint')}
+                      </span>
+                    }
+                  />
+                )
+              )}
             </div>
 
             {/* ---- Aperçu du texte copiable (§5.4) ---- */}
@@ -1071,6 +1289,226 @@ function MeetingEditor({
         }
       >
         <p style={{ margin: 0 }}>{t('assembly.deleteConfirm', { date: fmtDate(detail?.meetingDate ?? null) })}</p>
+      </Modal>
+
+      {addGuestOpen && (
+        <AssemblyGuestFormModal
+          unitId={unit.id}
+          onClose={() => setAddGuestOpen(false)}
+          onLocked={onLocked}
+          // D-JRN-03 (JP 30/11) : la personne créée depuis le CR apparaît COCHÉE (fiche persistante).
+          onSaved={(g) => {
+            qc.setQueryData<AssemblyGuest[]>(['assembly', 'guests', unit.id], (prev) =>
+              prev ? [...prev.filter((x) => x.id !== g.id), g] : [g],
+            );
+            setGuestIds((ids) => (ids.includes(g.id) ? ids : [...ids, g.id]));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** D-JRN-08 / D-JRN-09 (JP 30/11) : zone de texte du CR, ≤ 5 000 caractères avec compteur (RG-JRN-11). */
+function MeetingTextArea({
+  label,
+  value,
+  onChange,
+  placeholder,
+  hint,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  hint?: ReactNode;
+}) {
+  const { t, i18n } = useTranslation();
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+        <strong style={{ fontSize: 13 }}>{label}</strong>
+        <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--ink-400)' }}>
+          {t('assembly.charCount', { n: value.length.toLocaleString(i18n.language) })}
+        </span>
+      </div>
+      <textarea
+        className="input"
+        rows={4}
+        maxLength={MEETING_TEXT_MAX}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ resize: 'vertical', fontFamily: 'inherit', width: '100%' }}
+      />
+      {hint && <div style={{ marginTop: 4, fontSize: 12, color: 'var(--ink-500)', lineHeight: 1.45 }}>{hint}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Personnes sans l'application — lot « JRN » (JP 30/11, contrat §8.1). D-JRN-02 : droit = `canWrite`
+//  (le serveur reste juge : 403 `HIERARCHIE_SUIVI` → verrou Caleb, jamais un toast). D-JRN-04 :
+//  modifiables, archivables ; supprimables seulement si le serveur dit `deletable` (RG-JRN-07).
+// ---------------------------------------------------------------------------------------------
+
+// D-HIS-04 (JP 30/11, contrat 30_11_2026/04 §6.1) : `GuestFormModal` et `useGuestErrorHandler` ont été
+// DÉPLACÉS vers `components/AssemblyGuestFormModal.tsx` (même composant), pour servir aussi la saisie de
+// l'historique du Message de Bertoua.
+
+/** Écran de gestion de la liste (`canWrite` seulement) : actives, puis « Archivées » repliées. */
+function AssemblyGuestsModal({ unit, onClose, onLocked }: { unit: AssemblyUnit; onClose: () => void; onLocked: OnLocked }) {
+  const { t } = useTranslation();
+  const { push } = useToast();
+  const qc = useQueryClient();
+  const onError = useGuestErrorHandler(unit.id, onLocked);
+  const [form, setForm] = useState<{ guest?: AssemblyGuest } | null>(null);
+  const [toDelete, setToDelete] = useState<AssemblyGuest | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+
+  const listQ = useQuery({
+    queryKey: ['assembly', 'guests', unit.id, 'all'],
+    queryFn: () => listAssemblyGuests(unit.id, true),
+  });
+  useCalebLock(unit.id, [listQ.error], onLocked);
+  const all = listQ.data ?? [];
+  const active = all.filter((g) => !g.archived);
+  const archived = all.filter((g) => g.archived);
+
+  const invalidate = () => qc.invalidateQueries({ queryKey: ['assembly', 'guests', unit.id] });
+  const archiveM = useMutation({
+    mutationFn: (g: AssemblyGuest) => updateAssemblyGuest(g.id, { archived: !g.archived }),
+    onSuccess: () => {
+      invalidate();
+      push({ kind: 'ok', title: t('assembly.guests.saved') });
+    },
+    onError,
+  });
+  const deleteM = useMutation({
+    mutationFn: (g: AssemblyGuest) => deleteAssemblyGuest(g.id),
+    onSuccess: () => {
+      invalidate();
+      setToDelete(null);
+      push({ kind: 'ok', title: t('assembly.guests.deleted') });
+    },
+    onError: (err) => {
+      setToDelete(null);
+      onError(err);
+    },
+  });
+
+  const row = (g: AssemblyGuest) => (
+    <div
+      key={g.id}
+      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}
+    >
+      <div style={{ flex: 1, minWidth: 160 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 500, color: g.archived ? 'var(--ink-500)' : 'var(--ink-900)' }}>{g.displayName}</span>
+          <Badge tone={g.kind === 'INVITE' ? 'earth' : 'green'}>{t(`assembly.guests.kind${g.kind}`)}</Badge>
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--ink-500)', marginTop: 2 }}>
+          {g.attendanceCount > 0
+            ? t('assembly.guests.attendance', { count: g.attendanceCount, date: fmtDate(g.lastAttendedDate) })
+            : t('assembly.guests.noAttendance')}
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <IconButton
+          icon={<Icon name="edit" size={14} />}
+          aria-label={t('common.edit')}
+          title={t('common.edit')}
+          onClick={() => setForm({ guest: g })}
+        />
+        <Button size="sm" variant="ghost" disabled={archiveM.isPending} onClick={() => archiveM.mutate(g)}>
+          {g.archived ? t('assembly.guests.unarchive') : t('assembly.guests.archive')}
+        </Button>
+        {g.deletable && (
+          <IconButton
+            danger
+            icon={<Icon name="trash" size={14} />}
+            aria-label={t('common.delete')}
+            title={t('common.delete')}
+            onClick={() => setToDelete(g)}
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <Modal
+        open
+        onClose={onClose}
+        title={t('assembly.guests.manage')}
+        sub={`${t('assembly.guests.manageSub')} · ${unit.name}`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>{t('common.close')}</Button>
+            <Button variant="primary" iconL={<Icon name="plus" size={14} />} onClick={() => setForm({})}>
+              {t('common.add')}
+            </Button>
+          </>
+        }
+      >
+        {listQ.isLoading ? (
+          <p style={{ color: 'var(--ink-500)' }}>{t('common.loading')}</p>
+        ) : listQ.isError ? (
+          <p style={{ color: 'var(--ink-500)' }}>{errMsg(listQ.error, t('common.error'))}</p>
+        ) : (
+          <>
+            {active.length === 0 ? (
+              <p style={{ color: 'var(--ink-400)', fontSize: 13, margin: 0 }}>{t('assembly.guests.empty')}</p>
+            ) : (
+              <div>{active.map(row)}</div>
+            )}
+            {archived.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowArchived((v) => !v)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: 'var(--ink-700)',
+                  }}
+                >
+                  <Icon name={showArchived ? 'chevDown' : 'chevRight'} size={13} />
+                  {t('assembly.guests.archived')} ({archived.length})
+                </button>
+                {showArchived && <div style={{ marginTop: 4 }}>{archived.map(row)}</div>}
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
+
+      {form && (
+        <AssemblyGuestFormModal unitId={unit.id} guest={form.guest} onClose={() => setForm(null)} onLocked={onLocked} />
+      )}
+
+      <Modal
+        open={toDelete != null}
+        onClose={() => setToDelete(null)}
+        title={t('common.deleteTitle')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setToDelete(null)}>{t('common.cancel')}</Button>
+            <Button variant="danger" onClick={() => toDelete && deleteM.mutate(toDelete)} disabled={deleteM.isPending}>
+              {deleteM.isPending ? t('common.deleting') : t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>{t('assembly.guests.deleteConfirm', { name: toDelete?.displayName ?? '' })}</p>
       </Modal>
     </>
   );

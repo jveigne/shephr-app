@@ -16,10 +16,13 @@
 //  pour un journal consolidé (`MeetingSummaryLite.attendeeCount`) ; le même document sert au journal
 //  de la Hiérarchie (offre Caleb, chaîne) et au journal de la VILLE (offre Néhémie, `JOURNAL`,
 //  chargé par `pages/CityStudy.tsx`).
+//  Lot « JRN » (JP 30/11, contrat §7) : `attendeeCount` compte aussi les personnes sans l'application
+//  (D-JRN-05) ; la cellule « présents » gagne « · dont N invités » — un NOMBRE, jamais un nom (D-JRN-06),
+//  ni note, ni sujet de prière (D-JRN-09).
 // ---------------------------------------------------------------------------------------------
 import type { MeetingDetail, MeetingSummaryLite, UnitMeetingStats } from '../services/assemblyApi';
 import { averageAttendance, isAlert, type HierarchyAggregate } from './assemblyHierarchyStats';
-import { formatChapters, formatMeetingDate, type Translate } from './meetingReport';
+import { formatChapters, formatMeetingDate, normalizeNotes, type Translate } from './meetingReport';
 
 export type Periodicity = 'month' | 'quarter' | 'semester' | 'year';
 
@@ -180,7 +183,9 @@ export function buildConsolidatedJournalHtml(input: ConsolidatedJournalInput, t:
               : `<span class="muted">${esc(tj('noReading'))}</span>`;
           return `<tr>
             <td>${esc(formatMeetingDate(m.meetingDate))}</td>
-            <td class="n">${m.attendeeCount}</td>
+            <td class="n">${m.attendeeCount}${
+              m.invitedCount > 0 ? ` · ${esc(tj('invitedSuffix', { count: m.invitedCount }))}` : ''
+            }</td>
             <td>${esc(t(m.breadBreaking ? 'assembly.report.yes' : 'assembly.report.no'))}</td>
             <td>${reading}</td>
           </tr>`;
@@ -283,6 +288,9 @@ export function buildConsolidatedJournalHtml(input: ConsolidatedJournalInput, t:
 //
 //  D-ASM-14 : la liste nominative des présents est OPTIONNELLE, le nombre reste toujours.
 //  Le journal consolidé (D-ASM-18, ci-dessus) reste, lui, SANS AUCUN NOM — non modifié.
+//  Lot « JRN » (JP 30/11, contrat §7) : présents = comptes + personnes sans l'application (D-JRN-05,
+//  présence moyenne comprise) ; noms triés ensemble, l'invité suffixé « (invité) » ; « dont N invités »
+//  après le nombre ; ligne « En plus » (notes, D-JRN-08). JAMAIS les sujets de prière (D-JRN-09).
 // ---------------------------------------------------------------------------------------------
 
 export interface UnitJournalInput {
@@ -316,7 +324,8 @@ export function buildJournalHtml(input: UnitJournalInput, t: Translate): string 
   const tj = (k: string, o?: Record<string, string | number>) => t(`assembly.journal.${k}`, o);
   const meetings = [...input.meetings].sort((a, b) => a.meetingDate.localeCompare(b.meetingDate));
   const count = meetings.length;
-  const totalPresent = meetings.reduce((s, m) => s + m.attendees.length, 0);
+  // D-JRN-05 (JP 30/11) : les personnes sans l'application comptent dans les présences.
+  const totalPresent = meetings.reduce((s, m) => s + m.attendees.length + (m.guests ?? []).length, 0);
   const avg = count === 0 ? 0 : Math.round((totalPresent / count) * 10) / 10;
   const bread = meetings.filter((m) => m.breadBreaking).length;
   const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
@@ -338,7 +347,20 @@ export function buildJournalHtml(input: UnitJournalInput, t: Translate): string 
 
   const meetingBlocks = meetings
     .map((m) => {
-      const names = m.attendees.map((a) => a.displayName).sort(byName);
+      const guests = m.guests ?? [];
+      const invitedCount = guests.filter((g) => g.kind === 'INVITE').length;
+      // D-JRN-05 (JP 30/11) : comptes et personnes sans l'application triés ensemble ; invité suffixé.
+      const invitedTag = t('assembly.guests.kindINVITE').toLowerCase();
+      const names = [
+        ...m.attendees.map((a) => ({ sort: a.displayName, label: a.displayName })),
+        ...guests.map((g) => ({
+          sort: g.displayName,
+          label: g.kind === 'INVITE' ? `${g.displayName} (${invitedTag})` : g.displayName,
+        })),
+      ]
+        .sort((a, b) => byName(a.sort, b.sort))
+        .map((n) => n.label);
+      const notes = normalizeNotes(m.notes);
       const book = m.bookTitle || m.moduleName;
       const reading =
         book && m.chapters.length > 0
@@ -349,6 +371,8 @@ export function buildJournalHtml(input: UnitJournalInput, t: Translate): string 
         <h3>${esc(fmtLongDay(m.meetingDate, t))}</h3>
         <table>
           <tr><th>${esc(tj('attendees'))}</th><td>${names.length}${
+            invitedCount > 0 ? ` · ${esc(tj('invitedSuffix', { count: invitedCount }))}` : ''
+          }${
             input.includeAttendees && names.length > 0
               ? `<div class="names">${names.map(esc).join(' · ')}</div>`
               : ''
@@ -356,7 +380,10 @@ export function buildJournalHtml(input: UnitJournalInput, t: Translate): string 
           <tr><th>${esc(tj('breadBreaking'))}</th><td>${esc(
             t(m.breadBreaking ? 'assembly.report.yes' : 'assembly.report.no'),
           )}</td></tr>
-          <tr><th>${esc(tj('reading'))}</th><td>${reading}</td></tr>
+          <tr><th>${esc(tj('reading'))}</th><td>${reading}</td></tr>${
+            notes ? `
+          <tr><th>${esc(tj('notes'))}</th><td class="notes">${esc(notes)}</td></tr>` : ''
+          }
         </table>
       </section>`;
     })
@@ -391,6 +418,7 @@ export function buildJournalHtml(input: UnitJournalInput, t: Translate): string 
   table { border-collapse: collapse; width: 100%; }
   th { text-align: left; vertical-align: top; width: 32%; font-weight: 600; color: ${THEME.ink700}; padding: 3px 8px 3px 0; font-size: 10pt; }
   td { vertical-align: top; padding: 3px 0; }
+  .notes { white-space: pre-wrap; }
   .names { font-size: 9.5pt; color: ${THEME.ink700}; margin-top: 2px; line-height: 1.45; }
 </style></head>
 <body>

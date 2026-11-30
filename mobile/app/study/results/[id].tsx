@@ -74,6 +74,17 @@ import { goBack } from '@/utils/navigation';
  * depuis la copie (ajustement `PATCH …/answers/{questionId}` avec `verdict`, points calculés par le
  * serveur). D-ETU-38 : la plage de la séance est rappelée sous le titre.
  *
+ * <p>Lot HIS (JP 30/11, contrat `30_11_2026/04_Contrat_Bertoua_Historique.md`) :
+ * <ul>
+ *   <li>D-HIS-09 : la copie papier vise un répondant (`withoutCopy`, `{ userId }`) OU une personne
+ *       sans l'application de l'assemblée (`guestsWithoutCopy`, `{ guestId }`), mêmes règles
+ *       (D-ETU-46 / 48) ;</li>
+ *   <li>D-HIS-10 : une copie `withoutApp` porte la pastille « Sans l'application » (servie aux seuls
+ *       dirigeants de l'assemblée) ; liste clée par `id`, jamais `userId` (nullable) ;</li>
+ *   <li>D-HIS-01 : une séance `historical` s'ouvre comme une séance terminée, avec le bandeau
+ *       « Séance saisie dans l'historique — notes seules ».</li>
+ * </ul>
+ *
  * <p>D-ETU-51 (JP 27/10) : lus par la hiérarchie au-dessus de l'assemblée, les résultats exigent
  * ETUDE_SUIVI sur sa ville — sur 403 `MODULE_ACCESS_DENIED` / `ETUDE_SUIVI`, `StudyCityLock`
  * remplace l'erreur (contrat 27/10 §9.1), sans aucun paiement (D-ABO-13).
@@ -246,6 +257,9 @@ export default function StudyResultsScreen() {
   const paperTooEarly = s.status === 'REPONSES_OUVERTES';
   // D-BER-06 / RG-BER-26 (JP 29/10) : écritures de pilotage selon le SERVEUR (absent = vrai).
   const pilot = leader && results.canPilot !== false && !pilotDenied;
+  // D-HIS-09 (JP 30/11) : personnes sans l'application sans copie (absent d'un serveur antérieur = []).
+  const guestsWithoutCopy = results.guestsWithoutCopy ?? [];
+  const nobodyWithout = results.withoutCopy.length === 0 && guestsWithoutCopy.length === 0;
 
   return (
     <ScreenShell
@@ -262,6 +276,13 @@ export default function StudyResultsScreen() {
         {[s.moduleCode, s.moduleName].filter(Boolean).join(' · ')} — {t('study.results.outOf', { max: fmtPoints(s.maxScore, language) })}
       </Text>
       {!!range && <Text style={styles.range}>{range}</Text>}
+      {/* D-HIS-01 (JP 30/11) : séance saisie dans l'historique. */}
+      {(s.historical ?? false) && (
+        <Card variant="tinted" style={styles.reviewCard}>
+          <Ionicons name="time-outline" size={20} color={colors.moss} />
+          <Text style={styles.reviewText}>{t('study.historicalBanner')}</Text>
+        </Card>
+      )}
 
       {!!error && <ErrorBanner message={error} onRetry={load} />}
 
@@ -285,12 +306,12 @@ export default function StudyResultsScreen() {
           fullWidth
           height={46}
           style={{ marginTop: 16 }}
-          disabled={results.withoutCopy.length === 0}
+          disabled={nobodyWithout}
           iconLeft={<Ionicons name="document-text-outline" size={18} color={colors.mossDeep} />}
           onPress={() => setPaperOpen(true)}
         />
       )}
-      {pilot && !paperTooEarly && results.withoutCopy.length === 0 && (
+      {pilot && !paperTooEarly && nobodyWithout && (
         <Text style={styles.muted}>{t('study.results.noneWithout')}</Text>
       )}
 
@@ -305,7 +326,8 @@ export default function StudyResultsScreen() {
           {results.copies.map((c) => {
             const paper = c.source === 'PAPIER';
             const catchUp = c.source === 'RATTRAPAGE';
-            const mine = c.userId === me?.id;
+            // D-HIS-09 (JP 30/11) : `userId` nul pour une personne sans l'application.
+            const mine = !!c.userId && c.userId === me?.id;
             // RG-ETU-13 : le contenu d'une copie APP n'est lisible que par son auteur et le dirigeant.
             // D-BER-06 (JP 29/10) : modifier une note papier = pilotage ; ouvrir une copie APP = lecture.
             const onPress = leader
@@ -331,6 +353,10 @@ export default function StudyResultsScreen() {
                     </Text>
                     {paper && <Text style={styles.paperPill}>{t('study.results.paper')}</Text>}
                     {catchUp && <Text style={[styles.paperPill, styles.catchUpPill]}>{t('study.results.catchUp')}</Text>}
+                    {/* D-HIS-10 (JP 30/11) : personne sans l'application. */}
+                    {(c.withoutApp ?? false) && (
+                      <Text style={[styles.paperPill, styles.catchUpPill]}>{t('study.withoutAppBadge')}</Text>
+                    )}
                   </View>
                   {leader && c.pendingReview && (
                     <Text style={styles.reviewMeta}>{t('study.results.pendingReview')}</Text>
@@ -394,7 +420,11 @@ function parseScore(value: string, max: number): number | null {
   return Math.round(n * 100) / 100;
 }
 
-/** D-ETU-13 — copie papier d'un répondant sans copie (note seule). */
+/**
+ * D-ETU-13 — copie papier d'un répondant sans copie (note seule). D-HIS-09 (JP 30/11) : ou d'une
+ * personne sans l'application (`guestsWithoutCopy`), listée après les comptes avec la mention
+ * « Sans l'application » ; envoi `{ guestId, score }`.
+ */
 function PaperModal({
   visible,
   results,
@@ -410,8 +440,18 @@ function PaperModal({
   onSaved: () => void;
 }) {
   const { t, language } = useLanguage();
-  const options = results.withoutCopy.map((m) => ({ id: m.userId, name: m.fullName }));
-  const [pick, setPick] = useState<{ id: string; name: string } | null>(null);
+  // D-HIS-09 (JP 30/11) : `SelectField` n'a pas de sections — la personne sans l'application porte
+  // la mention dans son libellé (écart §13 du contrat) ; `kind` dit quel identifiant envoyer.
+  const options: PaperOption[] = [
+    ...results.withoutCopy.map((m) => ({ id: `u:${m.userId}`, personId: m.userId, guest: false, name: m.fullName })),
+    ...(results.guestsWithoutCopy ?? []).map((g) => ({
+      id: `g:${g.guestId}`,
+      personId: g.guestId,
+      guest: true,
+      name: `${g.fullName} — ${t('study.withoutAppBadge')}`,
+    })),
+  ];
+  const [pick, setPick] = useState<PaperOption | null>(null);
   const [score, setScore] = useState('');
   const [saving, setSaving] = useState(false);
   const max = results.session.maxScore;
@@ -427,7 +467,10 @@ function PaperModal({
     if (!pick || parsed == null) return;
     setSaving(true);
     try {
-      await addStudyPaperCopy(results.session.id, { userId: pick.id, score: parsed });
+      await addStudyPaperCopy(
+        results.session.id,
+        pick.guest ? { guestId: pick.personId, score: parsed } : { userId: pick.personId, score: parsed },
+      );
       setPick(null);
       setScore('');
       onSaved();
@@ -466,6 +509,9 @@ function PaperModal({
     </Modal>
   );
 }
+
+/** D-HIS-09 (JP 30/11) — option du choix de la copie papier : compte ou personne sans l'application. */
+type PaperOption = { id: string; personId: string; guest: boolean; name: string };
 
 /** Modifier / supprimer la note d'une copie PAPIER (une copie APP se règle question par question). */
 function EditPaperModal({

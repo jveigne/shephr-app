@@ -16,6 +16,7 @@ import {
   getMyProgress,
   getProgressOverview,
   getUnitProgress,
+  listAssemblyGuests,
   listAssemblyUnits,
   listMeetings,
   listTeachingModules,
@@ -56,6 +57,10 @@ type Tab = 'meetings' | 'progress';
  * la seconde d'un dirigeant d'unité, P-02) et ouvrent le verrou sans appeler le serveur ; un
  * manager sans assemblée listée et sans le code `HIERARCHIE_SUIVI` voit le verrou à la place de
  * « Aucune assemblée visible » (sa chaîne en contient).
+ *
+ * Lot JRN (JP 30/11, contrat `30_11_2026/03` §8.2) : si `canWrite`, ligne « Personnes sans
+ * l'application (N) » vers `assembly/guests` (D-JRN-03) ; liste des réunions : `attendeeCount` est
+ * le TOTAL (comptes + sans l'application, D-JRN-05), suffixé « dont N invités ».
  */
 export default function AssemblyIndexScreen() {
   const { t } = useLanguage();
@@ -77,6 +82,11 @@ export default function AssemblyIndexScreen() {
   const [overview, setOverview] = useState<UnitProgress[]>([]);
   const [myProgress, setMyProgress] = useState<MyProgress | null>(null);
   const [myMeetings, setMyMeetings] = useState<MeetingSummary[]>([]);
+  // D-JRN-03 (JP 30/11) : nombre de personnes sans l'application non archivées (null : non lu).
+  const [guestCount, setGuestCount] = useState<number | null>(null);
+  // Revue 30/11 : assemblée de la dernière lecture du compteur — une réponse d'une assemblée
+  // quittée entre-temps est ignorée (sinon son nombre s'afficherait sous l'assemblée courante).
+  const guestCountUnit = useRef<string | null>(null);
   // D-OFF-02 (JP 27/10) : assemblée dont le serveur a refusé la lecture (403 HIERARCHIE_SUIVI), et
   // assemblée demandée par la Hiérarchie hors de `/units` (sans l'offre Caleb).
   const [lockedUnitId, setLockedUnitId] = useState<string | null>(null);
@@ -99,6 +109,7 @@ export default function AssemblyIndexScreen() {
       : units[0]?.id ?? lockedLed[0]?.id ?? null;
   const unit = units.find((u) => u.id === unitId) ?? null;
   const unitListed = !!unit;
+  const unitCanWrite = !!unit?.canWrite;
   const lockedSel = unit ? null : lockedLed.find((a) => a.id === unitId) ?? null;
   const unitOptions = [
     ...units.map((u) => ({
@@ -137,6 +148,7 @@ export default function AssemblyIndexScreen() {
   }, [requestedUnit]);
 
   const loadUnitData = useCallback(async () => {
+    guestCountUnit.current = unitId;
     // D-OFF-02 : une assemblée verrouillée d'avance (hors `/units`) n'est pas lue — verrou direct.
     if (!unitId || !unitListed) {
       setMeetings([]);
@@ -148,6 +160,19 @@ export default function AssemblyIndexScreen() {
       setMeetings(m);
       setProgress(p);
       setLockedUnitId((cur) => (cur === unitId ? null : cur));
+      // D-JRN-03 : compteur de la ligne de gestion — une erreur ne bloque pas l'écran (ligne sans nombre).
+      if (unitCanWrite) {
+        const requested = unitId;
+        listAssemblyGuests(requested)
+          .then((g) => {
+            if (guestCountUnit.current === requested) setGuestCount(g.length);
+          })
+          .catch(() => {
+            if (guestCountUnit.current === requested) setGuestCount(null);
+          });
+      } else {
+        setGuestCount(null);
+      }
     } catch (e) {
       if (!hierarchyAccessDenied(e)) throw e;
       // Verrou Caleb à la place du contenu, jamais un bandeau d'erreur (D-OFF-02).
@@ -155,7 +180,7 @@ export default function AssemblyIndexScreen() {
       setProgress(null);
       setLockedUnitId(unitId);
     }
-  }, [unitId, unitListed, year]);
+  }, [unitId, unitListed, year, unitCanWrite]);
 
   const loadOverview = useCallback(async () => {
     if (!showOverview) {
@@ -264,6 +289,14 @@ export default function AssemblyIndexScreen() {
     } as unknown as Href);
   };
 
+  const openGuests = () => {
+    if (!unit) return;
+    router.push({
+      pathname: '/(tabs)/assembly/guests',
+      params: { unitId: unit.id, unitName: unit.name },
+    });
+  };
+
   // Journal PDF (JP 08/10) : lecture seule, réservé aux dirigeants — un MEMBRE garde sa vue de
   // ses propres présences (D-ASM-17), sans compilation de l'assemblée.
   const openJournal = () => {
@@ -362,6 +395,8 @@ export default function AssemblyIndexScreen() {
                     isMember={isMember}
                     onNew={openNew}
                     onJournal={openJournal}
+                    onGuests={openGuests}
+                    guestCount={guestCount}
                     t={t}
                   />
                   {/* D-ASM-17 : CR des réunions suivies dans une assemblée quittée depuis. */}
@@ -406,6 +441,8 @@ function MeetingsView({
   isMember,
   onNew,
   onJournal,
+  onGuests,
+  guestCount,
   t,
 }: {
   meetings: MeetingSummary[];
@@ -415,6 +452,8 @@ function MeetingsView({
   isMember: boolean;
   onNew: () => void;
   onJournal: () => void;
+  onGuests: () => void;
+  guestCount: number | null;
   t: T;
 }) {
   const thisYear = new Date().getFullYear();
@@ -448,6 +487,18 @@ function MeetingsView({
         <Pressable style={styles.journalBtn} onPress={onJournal}>
           <Ionicons name="document-text-outline" size={17} color={colors.moss} />
           <Text style={styles.journalBtnText}>{t('assemblyLife.journal.open')}</Text>
+        </Pressable>
+      )}
+
+      {/* D-JRN-03 (JP 30/11) : gestion des personnes sans l'application, réservée à l'écriture. */}
+      {canWrite && (
+        <Pressable style={styles.journalBtn} onPress={onGuests}>
+          <Ionicons name="people-outline" size={17} color={colors.moss} />
+          <Text style={styles.journalBtnText}>
+            {guestCount != null
+              ? t('assemblyLife.guests.manageCount', { count: guestCount })
+              : t('assemblyLife.guests.manage')}
+          </Text>
         </Pressable>
       )}
 
@@ -490,6 +541,7 @@ function MeetingRows({
             </Text>
             <Text style={styles.rowSub} numberOfLines={2}>
               {t('assemblyLife.attendees', { count: m.attendeeCount })}
+              {(m.invitedCount ?? 0) > 0 ? ` ${t('assemblyLife.invitedSuffix', { count: m.invitedCount })}` : ''}
               {m.breadBreaking ? ` · ${t('assemblyLife.breadBreaking')}` : ''}
               {' · '}
               {m.chapters.length > 0

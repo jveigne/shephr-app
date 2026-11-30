@@ -10,19 +10,24 @@ import Chip from '@/components/Chip';
 import ErrorBanner from '@/components/ErrorBanner';
 import MeetingReportCard from '@/components/MeetingReportCard';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
+import Field from '@/components/Field';
+import AssemblyGuestEditor, { GuestKindBadge } from '@/components/AssemblyGuestEditor';
 import { DatePickerModal } from '@/components/DeclarationForm';
 import { colors, fonts, radii } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  ASSEMBLY_ERROR_CODES,
+  assemblyErrorMessage,
   createMeeting,
   getMeeting,
   getRoster,
   getUnitProgress,
+  listAssemblyGuests,
   listStudySessions,
   listTeachingModules,
   updateMeeting,
+  type AssemblyGuest,
+  type AssemblyGuestKind,
   type MeetingDetail,
   type RosterEntry,
   type StudySessionSummary,
@@ -53,12 +58,15 @@ interface Person {
   leader: boolean;
 }
 
-/** Traduit un refus 422 du lot L3 (code dans `response.data.error`), sinon message serveur. */
-function assemblyErrorMessage(e: any, t: (k: string) => string, fallback: string): string {
-  const code = e?.response?.data?.error;
-  if (code && ASSEMBLY_ERROR_CODES.includes(code)) return t(`assemblyLife.errors.${code}`);
-  return e?.response?.data?.message ?? fallback;
+/** D-JRN-01 (JP 30/11) : personne sans l'application proposée dans le CR. */
+interface GuestOption {
+  guestId: string;
+  name: string;
+  kind: AssemblyGuestKind;
 }
+
+/** RG-JRN-11 (JP 30/11) : plafond des notes et des sujets de prière (contrôlé aussi par le serveur). */
+const TEXT_MAX = 5000;
 
 /**
  * Formulaire de compte rendu — création (`unitId` + `unitName`) ou modification (`id`).
@@ -77,6 +85,11 @@ function assemblyErrorMessage(e: any, t: (k: string) => string, fallback: string
  * - D-OFF-02 (JP 27/10) : écrire le CR d'une autre assemblée que l'assemblée gratuite demande en plus
  *   l'offre Caleb — 403 `MODULE_ACCESS_DENIED` / `HIERARCHIE_SUIVI` (chargement ou enregistrement)
  *   → verrou Caleb à la place du formulaire, jamais un toast.
+ * - Lot JRN (JP 30/11, contrat `30_11_2026/03` §8.2) : bloc « Personnes sans l'application »
+ *   (D-JRN-01 : non archivées + déjà présentes dans ce CR, même archivées — RG-JRN-06 ; instantané du
+ *   CR prioritaire, RG-JRN-08), ajout direct (D-JRN-03, la personne arrive cochée), notes (D-JRN-08)
+ *   et sujets de prière confidentiels (D-JRN-09). `guestIds`, `notes`, `prayerTopics` sont TOUJOURS
+ *   envoyés (`[]` / `""` pour vider — RG-JRN-10). « Tout cocher » ne coche que les membres.
  */
 export default function MeetingFormScreen() {
   const { t } = useLanguage();
@@ -95,6 +108,12 @@ export default function MeetingFormScreen() {
   const [breadBreaking, setBreadBreaking] = useState(false);
   const [moduleId, setModuleId] = useState<string | null>(null);
   const [chapterIds, setChapterIds] = useState<Set<string>>(new Set());
+  // Lot JRN (JP 30/11).
+  const [guests, setGuests] = useState<AssemblyGuest[]>([]);
+  const [guestIds, setGuestIds] = useState<Set<string>>(new Set());
+  const [notes, setNotes] = useState('');
+  const [prayerTopics, setPrayerTopics] = useState('');
+  const [guestEditorOpen, setGuestEditorOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -125,11 +144,20 @@ export default function MeetingFormScreen() {
         setBreadBreaking(detail.breadBreaking);
         setModuleId(detail.moduleId);
         setChapterIds(new Set(detail.chapters.map((c) => c.id)));
+        setGuestIds(new Set(detail.guests.map((g) => g.guestId)));
+        setNotes(detail.notes ?? '');
+        setPrayerTopics(detail.prayerTopics ?? '');
       }
       const uid = detail?.unitId ?? params.unitId;
       if (!uid) return;
-      const [r, m, p] = await Promise.all([getRoster(uid), listTeachingModules(), getUnitProgress(uid)]);
+      const [r, m, p, g] = await Promise.all([
+        getRoster(uid),
+        listTeachingModules(),
+        getUnitProgress(uid),
+        listAssemblyGuests(uid),
+      ]);
       setRoster(r);
+      setGuests(g);
       setModules(m);
       setReadIds(new Set(p.modules.flatMap((mp) => mp.readChapterIds)));
     } catch (e: any) {
@@ -170,6 +198,20 @@ export default function MeetingFormScreen() {
     }
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [roster, existing]);
+
+  // D-JRN-01 / RG-JRN-06 / RG-JRN-08 : non archivées + déjà présentes (instantané prioritaire).
+  const guestOptions: GuestOption[] = useMemo(() => {
+    const byId = new Map<string, GuestOption>();
+    for (const g of guests) {
+      if (!g.archived) byId.set(g.id, { guestId: g.id, name: g.displayName, kind: g.kind });
+    }
+    for (const g of existing?.guests ?? []) {
+      byId.set(g.guestId, { guestId: g.guestId, name: g.displayName, kind: g.kind });
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }, [guests, existing]);
+  const checkedGuests = guestOptions.filter((g) => guestIds.has(g.guestId));
+  const invitedChecked = checkedGuests.filter((g) => g.kind === 'INVITE').length;
 
   // Modules proposés : actifs + (en modification) celui du CR s'il a été désactivé depuis.
   const moduleOptions: TeachingModule[] = useMemo(() => {
@@ -234,8 +276,10 @@ export default function MeetingFormScreen() {
         if (!isUntouched()) return;
         const { suggested: current } = selectionRef.current;
         // Séance annulée = supprimée (D-ETU-22) : toute séance listée compte. La plus récente du jour.
+        // RG-HIS-22 (D-HIS-01, JP 30/11) : une séance saisie dans l'historique n'est jamais proposée
+        // (la date d'un lot d'historique n'est pas une réunion).
         const hit = sessions
-          .filter((x) => toLocalDate(new Date(x.openedAt)) === dateKey)
+          .filter((x) => !(x.historical ?? false) && toLocalDate(new Date(x.openedAt)) === dateKey)
           .sort((a, b) => b.openedAt.localeCompare(a.openedAt))
           .find((x) => modules.some((m) => m.id === x.moduleId && m.chapters.some((c) => c.id === x.chapterId)));
         if (hit) {
@@ -272,12 +316,19 @@ export default function MeetingFormScreen() {
     () => ({
       meetingDate: toLocalDate(date),
       unitName,
-      attendeeNames: people.filter((p) => attendeeIds.has(p.userId)).map((p) => p.name),
+      // D-JRN-05 (JP 30/11) : les FRERE sans l'application avec les comptes, les invités à part.
+      attendeeNames: [
+        ...people.filter((p) => attendeeIds.has(p.userId)).map((p) => p.name),
+        ...guestOptions.filter((g) => guestIds.has(g.guestId) && g.kind === 'FRERE').map((g) => g.name),
+      ],
+      invitedNames: guestOptions.filter((g) => guestIds.has(g.guestId) && g.kind === 'INVITE').map((g) => g.name),
       breadBreaking,
       bookTitle: selectedModule ? selectedModule.bookTitle || selectedModule.name : null,
       chapters: sortedChapters.filter((c) => chapterIds.has(c.id)),
+      // D-JRN-10 : les sujets de prière ne sont jamais passés au texte copiable.
+      notes,
     }),
-    [date, unitName, people, attendeeIds, breadBreaking, selectedModule, sortedChapters, chapterIds],
+    [date, unitName, people, attendeeIds, guestOptions, guestIds, breadBreaking, selectedModule, sortedChapters, chapterIds, notes],
   );
 
   const toggle = (set: Set<string>, id: string): Set<string> => {
@@ -303,6 +354,11 @@ export default function MeetingFormScreen() {
       attendeeIds: [...attendeeIds],
       moduleId: chapterIds.size > 0 ? moduleId : null,
       chapterIds: sortedChapters.filter((c) => chapterIds.has(c.id)).map((c) => c.id),
+      // RG-JRN-10 (JP 30/11) : toujours envoyés — `[]` / `""` vident.
+      guestIds: checkedGuests.map((g) => g.guestId),
+      notes,
+      // Garde-fou : sujets non lus (prayerTopicsVisible faux) → non envoyés = inchangés, jamais effacés.
+      ...(existing && !existing.prayerTopicsVisible ? {} : { prayerTopics }),
     };
     setSaving(true);
     try {
@@ -381,7 +437,8 @@ export default function MeetingFormScreen() {
       <Card style={styles.card}>
         <View style={styles.cardHead}>
           <Label>
-            {t('assemblyLife.form.attendees')} · {attendeeIds.size}
+            {t('assemblyLife.form.attendees')} · {attendeeIds.size + checkedGuests.length}
+            {invitedChecked > 0 ? ` · ${t('assemblyLife.invitedSuffix', { count: invitedChecked })}` : ''}
           </Label>
           {people.length > 0 && (
             <Pressable
@@ -419,6 +476,31 @@ export default function MeetingFormScreen() {
               </Pressable>
             );
           })
+        )}
+
+        {/* D-JRN-01 / D-JRN-03 (JP 30/11) : personnes sans l'application. */}
+        <Text style={styles.subHeading}>{t('assemblyLife.guests.sectionTitle')}</Text>
+        {guestOptions.map((g) => {
+          const on = guestIds.has(g.guestId);
+          return (
+            <Pressable
+              key={g.guestId}
+              style={styles.personRow}
+              onPress={() => setGuestIds((s) => toggle(s, g.guestId))}
+            >
+              <Ionicons name={on ? 'checkbox' : 'square-outline'} size={20} color={on ? colors.moss : colors.ink3} />
+              <Text style={styles.personName} numberOfLines={1}>
+                {g.name}
+              </Text>
+              <GuestKindBadge kind={g.kind} />
+            </Pressable>
+          );
+        })}
+        {!!unitId && (
+          <Pressable style={styles.addGuest} hitSlop={6} onPress={() => setGuestEditorOpen(true)}>
+            <Ionicons name="add-circle-outline" size={18} color={colors.moss} />
+            <Text style={styles.link}>{t('assemblyLife.guests.add')}</Text>
+          </Pressable>
         )}
       </Card>
 
@@ -501,6 +583,39 @@ export default function MeetingFormScreen() {
         )}
       </Card>
 
+      {/* D-JRN-08 (JP 30/11) : ce que nous avons fait en plus. */}
+      <Card style={styles.card}>
+        <Label style={{ marginBottom: 10 }}>{t('assemblyLife.form.notes')}</Label>
+        <Field
+          value={notes}
+          onChangeText={setNotes}
+          placeholder={t('assemblyLife.form.notesPlaceholder')}
+          multiline
+          maxLength={TEXT_MAX}
+          style={styles.textArea}
+        />
+        <Text style={styles.counter}>{t('assemblyLife.form.charCount', { n: notes.length })}</Text>
+      </Card>
+
+      {/* D-JRN-09 (JP 30/11) : sujets de prière, CONFIDENTIELS (dirigeants + présents). */}
+      {(!existing || existing.prayerTopicsVisible) && (
+      <Card style={styles.card}>
+        <Label style={{ marginBottom: 10 }}>{t('assemblyLife.form.prayerTopics')}</Label>
+        <Field
+          value={prayerTopics}
+          onChangeText={setPrayerTopics}
+          multiline
+          maxLength={TEXT_MAX}
+          style={styles.textArea}
+        />
+        <Text style={styles.counter}>{t('assemblyLife.form.charCount', { n: prayerTopics.length })}</Text>
+        <View style={styles.lockHint}>
+          <Ionicons name="lock-closed-outline" size={14} color={colors.ink3} />
+          <Text style={[styles.hint, { flex: 1 }]}>{t('assemblyLife.form.prayerTopicsHint')}</Text>
+        </View>
+      </Card>
+      )}
+
       <MeetingReportCard input={reportInput} />
 
       <Button
@@ -524,6 +639,26 @@ export default function MeetingFormScreen() {
         title={t('assemblyLife.form.date')}
         hint={t('assemblyLife.form.pickDateHint')}
       />
+
+      {!!unitId && (
+        <AssemblyGuestEditor
+          visible={guestEditorOpen}
+          unitId={unitId}
+          guest={null}
+          onClose={() => setGuestEditorOpen(false)}
+          onSaved={(g) => {
+            // D-JRN-03 : la personne créée arrive cochée (fiche persistante, même sans enregistrer le CR).
+            setGuestEditorOpen(false);
+            setGuests((list) => [...list.filter((x) => x.id !== g.id), g]);
+            setGuestIds((s) => new Set(s).add(g.id));
+          }}
+          onLocked={() => {
+            // Saisie en cours : le déverrouillage ne relit pas le CR (comme un 403 à l'enregistrement).
+            lockedOnSave.current = true;
+            setLocked(true);
+          }}
+        />
+      )}
     </ScreenShell>
   );
 }
@@ -549,6 +684,11 @@ const styles = StyleSheet.create({
   },
   dateText: { flex: 1, fontFamily: fonts.sans, fontSize: 15, color: colors.ink },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9 },
+  subHeading: { fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', color: colors.ink2, marginTop: 14, marginBottom: 2 },
+  addGuest: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 10 },
+  textArea: { minHeight: 96, textAlignVertical: 'top' },
+  counter: { fontFamily: fonts.mono, fontSize: 11, color: colors.ink3, textAlign: 'right', marginTop: 6 },
+  lockHint: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 8 },
   personName: { flex: 1, fontFamily: fonts.sans, fontSize: 14.5, color: colors.ink },
   leaderTag: {
     fontFamily: fonts.sans,

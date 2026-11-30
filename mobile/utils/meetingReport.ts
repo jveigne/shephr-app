@@ -16,6 +16,13 @@
  *   - Fraction de pain: Oui
  *   - Lecture du livre L'église de maison…, chapitre 13
  *
+ * Lot JRN (JP 30/11, contrat `30_11_2026/03_Contrat_Journal_Sans_App_Notes_Priere.md` §6) :
+ * - D-JRN-05 : ligne « - Dont invités : N » après le nombre (si au moins un invité sans
+ *   l'application), invités mêlés aux autres noms (tri commun), suffixés « (invité) ».
+ * - D-JRN-08 : bloc « Ce que nous avons fait en plus: » + les lignes des notes, en fin de texte.
+ * - D-JRN-10 : les sujets de prière ne sont JAMAIS passés ici (confidentiels, question Q1 à JP).
+ * Sans invité ni notes, le texte est identique à celui d'avant le lot.
+ *
  * Fonction PURE : aucune dépendance React, la traduction est injectée (`t`). Les libellés vivent
  * dans `assemblyLife.report.*` (fr = modèle ci-dessus, espaces compris ; en = traduction).
  * - D-ASM-14 (JP 23/09) : `includeAttendees = false` omet la liste, la ligne du nombre reste.
@@ -31,8 +38,16 @@ export interface MeetingReportInput {
   /** 'yyyy-MM-dd' (LocalDate backend). */
   meetingDate: string;
   unitName: string;
-  /** Noms des présents (instantané RG-ASM-07) — l'ordre est recalculé ici. */
+  /**
+   * Noms des présents (instantané RG-ASM-07) — l'ordre est recalculé ici. D-JRN-05 (JP 30/11) :
+   * comptes cochés + personnes sans l'application `FRERE` cochées.
+   */
   attendeeNames: string[];
+  /** D-JRN-05 (JP 30/11) : noms des présents INVITÉS sans l'application (instantanés) ; les FRERE sans
+   *  l'application vont dans `attendeeNames` avec les comptes. */
+  invitedNames: string[];
+  /** D-JRN-08 (JP 30/11) : « Ce que nous avons fait en plus », texte brut ; null / vide = bloc omis. */
+  notes: string | null;
   breadBreaking: boolean;
   /** Titre du livre du module lu ; null ou chapitres vides = pas de ligne « Lecture ». */
   bookTitle: string | null;
@@ -88,18 +103,24 @@ export function buildMeetingReport(
   includeAttendees: boolean,
   t: Translate,
 ): string {
-  const names = [...input.attendeeNames].sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: 'base' }),
-  );
+  // D-JRN-05 (JP 30/11) : comptes, frères et invités sans l'application triés ENSEMBLE.
+  const entries = [
+    ...input.attendeeNames.map((name) => ({ name, invited: false })),
+    ...(input.invitedNames ?? []).map((name) => ({ name, invited: true })),
+  ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const invitedCount = (input.invitedNames ?? []).length;
 
   const lines: string[] = [
     t('assemblyLife.report.header', { date: formatReportDate(input.meetingDate) }),
     t('assemblyLife.report.unitLine', { name: input.unitName }),
     '',
-    t('assemblyLife.report.attendeeCount', { n: names.length }),
+    t('assemblyLife.report.attendeeCount', { n: entries.length }),
   ];
+  if (invitedCount > 0) lines.push(t('assemblyLife.report.invitedCount', { n: invitedCount }));
   if (includeAttendees) {
-    for (const name of names) lines.push(`* ${name}`);
+    for (const e of entries) {
+      lines.push(e.invited ? t('assemblyLife.report.invitedAttendee', { name: e.name }) : `* ${e.name}`);
+    }
   }
   lines.push(
     '',
@@ -117,6 +138,11 @@ export function buildMeetingReport(
         chapters: formatChapters(input.chapters, t),
       }),
     );
+  }
+  // D-JRN-08 (JP 30/11) : notes normalisées, chaque ligne telle quelle (lignes vides internes gardées).
+  const notes = (input.notes ?? '').replace(/\r\n?/g, '\n').trim();
+  if (notes) {
+    lines.push('', t('assemblyLife.report.notesTitle'), ...notes.split('\n'));
   }
   return lines.join('\n');
 }

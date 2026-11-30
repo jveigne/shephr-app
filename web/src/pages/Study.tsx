@@ -18,13 +18,16 @@ import { Icon } from '../components/Icon';
 import { useToast } from '../components/Toast';
 import { YearPicker } from '../components/YearPicker';
 import { StudyMemberActions, StudyNotesText } from '../components/StudyQuestionList';
+import { StudyBackfillModal } from '../components/StudyBackfillModal';
 import { useAuth } from '../hooks/useAuth';
 import { type Language } from '../services/authApi';
 import {
   adjustStudyAnswer,
   createPaperCopy,
+  deleteHistoricalStudySession,
   deletePaperCopy,
   finishStudySession,
+  getGuestStudyProgress,
   getMemberStudyProgress,
   getMyStudyProgress,
   getStudyCatalog,
@@ -419,6 +422,18 @@ function SourceBadge({ source }: { source: StudyCopySource | null | undefined })
   return null;
 }
 
+/** D-HIS-10 (JP 30/11) : copie / ligne d'une personne sans l'application (dirigeants de l'assemblée seulement). */
+function WithoutAppBadge() {
+  const { t } = useTranslation();
+  return <Badge tone="gray">{t('assembly.study.withoutAppBadge')}</Badge>;
+}
+
+/** D-HIS-01 (JP 30/11) : séance saisie dans l'historique (`historical`, absent = false). */
+function HistoricalBadge({ session }: { session: Pick<StudySessionSummary, 'historical'> }) {
+  const { t } = useTranslation();
+  return session.historical ? <Badge tone="earth">{t('assembly.study.historicalBadge')}</Badge> : null;
+}
+
 const sectionTitle = {
   margin: 0,
   fontSize: 16,
@@ -451,7 +466,8 @@ function StudyTab({
   const [year, setYear] = useState(currentYear);
   const [filterModuleId, setFilterModuleId] = useState('');
   const [resultsId, setResultsId] = useState<string | null>(null);
-  const [member, setMember] = useState<{ userId: string; fullName: string } | null>(null);
+  // D-HIS-10 (JP 30/11) : fiche d'un compte (`userId`) ou d'une personne sans l'application (`guestId`).
+  const [member, setMember] = useState<{ userId?: string; guestId?: string; fullName: string } | null>(null);
   const [copy, setCopy] = useState<{ id: string; canAdjust: boolean } | null>(null);
 
   // D-ETU-10 (JP 21/10) : un MEMBRE ne voit que SA progression — jamais les notes des autres,
@@ -496,7 +512,10 @@ function StudyTab({
       label: t('assembly.study.colLesson'),
       render: (s) => (
         <div>
-          <div>{lessonLabel(s, t)}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {lessonLabel(s, t)}
+            <HistoricalBadge session={s} />
+          </div>
           {rangeLine(s, t) && <div style={{ color: 'var(--ink-600)', fontSize: 12.5 }}>{rangeLine(s, t)}</div>}
           <div style={{ color: 'var(--ink-500)', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
             {s.moduleName}
@@ -648,6 +667,43 @@ function StudyTab({
                     onRowClick={(r) => setMember({ userId: r.userId, fullName: r.fullName })}
                     empty={<p style={{ color: 'var(--ink-400)', margin: 0, fontSize: 13 }}>{t('assembly.study.noMembers')}</p>}
                   />
+                  {/* D-HIS-10 / RG-HIS-19 (JP 30/11) : personnes sans l'application — servies aux seuls dirigeants. */}
+                  {leader && (m.guests ?? []).length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-600)', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 6 }}>
+                        {t('assembly.study.withoutAppSection')}
+                      </div>
+                      <Table
+                        columns={[
+                          {
+                            label: t('assembly.study.colName'),
+                            render: (r) => (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontWeight: 500, color: r.archived ? 'var(--ink-500)' : undefined }}>
+                                {r.fullName}
+                                <Badge tone={r.kind === 'INVITE' ? 'earth' : 'green'}>{t(`assembly.guests.kind${r.kind}`)}</Badge>
+                                <WithoutAppBadge />
+                                {r.archived && <Badge tone="gray">{t('assembly.study.guestArchived')}</Badge>}
+                              </span>
+                            ),
+                          },
+                          { label: t('assembly.study.colLessons'), render: (r) => <span>{r.lessonsDone}/{m.totalLessons}</span> },
+                          {
+                            label: t('assembly.study.colScore'),
+                            render: (r) =>
+                              r.lessonsDone === 0 || r.score == null ? (
+                                <span style={{ color: 'var(--ink-400)' }}>—</span>
+                              ) : (
+                                <span>{t('assembly.study.scoreOf', { score: fmtPts(r.score, lang), max: fmtPts(r.maxScore, lang) })}</span>
+                              ),
+                          },
+                          { label: '', style: { width: 40 }, render: () => <Icon name="chevRight" size={14} /> },
+                        ]}
+                        rows={(m.guests ?? []).map((r) => ({ ...r, id: r.guestId }))}
+                        zebra
+                        onRowClick={(r) => setMember({ guestId: r.guestId, fullName: r.fullName })}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -711,6 +767,7 @@ function StudyTab({
       {member && (
         <MemberStudyProgressModal
           userId={member.userId}
+          guestId={member.guestId}
           fullName={member.fullName}
           language={unit.language}
           onClose={() => setMember(null)}
@@ -829,12 +886,15 @@ function MyStudyProgressCard({ onOpenCopy }: { onOpenCopy: (copyId: string) => v
 
 function MemberStudyProgressModal({
   userId,
+  guestId,
   fullName,
   language,
   onClose,
   onOpenCopy,
 }: {
-  userId: string;
+  userId?: string;
+  /** D-HIS-10 (JP 30/11) : personne sans l'application — `GET /guests/{id}/progress` (§5.5). */
+  guestId?: string;
   fullName: string;
   /** D-ETU-26 : langue de l'assemblée d'où l'on ouvre la fiche. */
   language: Language | null | undefined;
@@ -843,8 +903,8 @@ function MemberStudyProgressModal({
 }) {
   const { t } = useTranslation();
   const q = useQuery({
-    queryKey: ['assembly', 'study', 'member-progress', userId],
-    queryFn: () => getMemberStudyProgress(userId),
+    queryKey: guestId ? ['assembly', 'study', 'guest-progress', guestId] : ['assembly', 'study', 'member-progress', userId],
+    queryFn: () => (guestId ? getGuestStudyProgress(guestId) : getMemberStudyProgress(userId as string)),
   });
   return (
     <Modal
@@ -857,7 +917,14 @@ function MemberStudyProgressModal({
       {q.isLoading ? (
         <p style={{ color: 'var(--ink-500)' }}>{t('common.loading')}</p>
       ) : q.data ? (
-        <StudyPersonProgressView progress={q.data} onOpenCopy={onOpenCopy} reference={language} />
+        <>
+          {(q.data.withoutApp ?? false) && (
+            <div style={{ marginBottom: 12 }}>
+              <WithoutAppBadge />
+            </div>
+          )}
+          <StudyPersonProgressView progress={q.data} onOpenCopy={onOpenCopy} reference={language} />
+        </>
       ) : (
         <p style={{ color: 'var(--err)', margin: 0 }}>{studyErrMsg(q.error, t)}</p>
       )}
@@ -915,7 +982,8 @@ export function StudyResultsModal({
   const paperAllowed = r != null && r.session.status !== 'REPONSES_OUVERTES';
 
   const [adding, setAdding] = useState(false);
-  const [newUserId, setNewUserId] = useState('');
+  // D-HIS-09 (JP 30/11) : personne choisie — `u:{userId}` (compte) ou `g:{guestId}` (sans l'application).
+  const [newPerson, setNewPerson] = useState('');
   const [newScore, setNewScore] = useState('');
   const [editing, setEditing] = useState<StudyCopyResult | null>(null);
   const [editScore, setEditScore] = useState('');
@@ -943,12 +1011,16 @@ export function StudyResultsModal({
   };
 
   const createM = useMutation({
-    mutationFn: () => createPaperCopy(sessionId, { userId: newUserId, score: validScore(newScore) as number }),
+    mutationFn: () => {
+      const score = validScore(newScore) as number;
+      const id = newPerson.slice(2);
+      return createPaperCopy(sessionId, newPerson.startsWith('g:') ? { guestId: id, score } : { userId: id, score });
+    },
     onSuccess: () => {
       invalidate();
       push({ kind: 'ok', title: t('assembly.study.paperCreated') });
       setAdding(false);
-      setNewUserId('');
+      setNewPerson('');
       setNewScore('');
     },
     onError: onError(t('assembly.study.saveFailed')),
@@ -979,6 +1051,7 @@ export function StudyResultsModal({
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 500 }}>
           {c.displayName}
           <SourceBadge source={c.source} />
+          {(c.withoutApp ?? false) && <WithoutAppBadge />}
           {/* D-ETU-46 (JP 23/10) : ouvertes d'un rattrapage sans avis (comptent 0 tant que non revues). */}
           {leader && c.pendingReview && <Badge tone="warn" dot>{t('assembly.study.pendingReview')}</Badge>}
         </span>
@@ -1035,6 +1108,11 @@ export function StudyResultsModal({
   ];
 
   const pendingCount = leader ? (r?.copies ?? []).filter((c) => c.pendingReview).length : 0;
+  // D-HIS-09 (JP 30/11) : comptes sans copie, puis personnes sans l'application (`guestsWithoutCopy`, absent = []).
+  const candidates = [
+    ...(r?.withoutCopy ?? []).map((m) => ({ id: `u:${m.userId}`, label: m.fullName })),
+    ...(r?.guestsWithoutCopy ?? []).map((g) => ({ id: `g:${g.guestId}`, label: g.fullName, sub: t('assembly.study.withoutAppSection') })),
+  ];
   const newScoreOk = validScore(newScore) != null;
   const editScoreOk = validScore(editScore) != null;
 
@@ -1053,8 +1131,8 @@ export function StudyResultsModal({
                 variant="secondary"
                 iconL={<Icon name="plus" size={14} />}
                 style={{ marginRight: 'auto' }}
-                disabled={(r?.withoutCopy ?? []).length === 0}
-                title={(r?.withoutCopy ?? []).length === 0 ? t('assembly.study.noMemberLeft') : undefined}
+                disabled={candidates.length === 0}
+                title={candidates.length === 0 ? t('assembly.study.noMemberLeft') : undefined}
                 onClick={() => setAdding(true)}
               >
                 {t('assembly.study.addPaper')}
@@ -1072,11 +1150,18 @@ export function StudyResultsModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <StudyStatusBadge status={r.session.status} />
+              <HistoricalBadge session={r.session} />
               {rangeLine(r.session, t) && <span style={{ fontSize: 13 }}>{rangeLine(r.session, t)}</span>}
               <span style={{ color: 'var(--ink-500)', fontSize: 13 }}>
                 {t('assembly.study.maxScore', { max: fmtPts(r.session.maxScore, lang) })}
               </span>
             </div>
+            {r.session.historical && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, color: 'var(--ink-600)' }}>
+                <Icon name="history" size={15} />
+                <span>{t('assembly.study.historicalBanner')}</span>
+              </div>
+            )}
             {pendingCount > 0 && (
               <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, color: 'var(--ink-600)' }}>
                 <Icon name="info" size={15} />
@@ -1117,9 +1202,9 @@ export function StudyResultsModal({
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                   <Field label={t('assembly.study.member')} style={{ flex: '1 1 220px', margin: 0 }}>
                     <Picker
-                      value={newUserId}
-                      onChange={setNewUserId}
-                      options={r.withoutCopy.map((m) => ({ id: m.userId, label: m.fullName }))}
+                      value={newPerson}
+                      onChange={setNewPerson}
+                      options={candidates}
                       placeholder={t('assembly.study.chooseMember')}
                     />
                   </Field>
@@ -1140,7 +1225,7 @@ export function StudyResultsModal({
                   <Button variant="ghost" onClick={() => setAdding(false)}>{t('common.cancel')}</Button>
                   <Button
                     variant="primary"
-                    disabled={!newUserId || !newScoreOk || createM.isPending}
+                    disabled={!newPerson || !newScoreOk || createM.isPending}
                     onClick={() => createM.mutate()}
                   >
                     {createM.isPending ? t('common.saving') : t('common.save')}
@@ -1695,6 +1780,10 @@ function StudyAssemblyHome({ assembly, showName }: { assembly: StudyAssembly; sh
   const [forgotten, setForgotten] = useState<{ current: StudySessionSummary; lesson: StudyLesson; start: string | null } | null>(null);
   // RG-BER-23 (JP 29/10) : 403 `HIERARCHIE_SUIVI` reçu sur *Commencer* (droit expiré entre deux lectures).
   const [pilotDenied, setPilotDenied] = useState<{ canSubscribe: boolean } | null>(null);
+  // D-HIS-06 (JP 30/11) : « Saisir mon historique » ouvert ; séance historique à supprimer (D-HIS-08).
+  const [backfillOpen, setBackfillOpen] = useState(false);
+  const [deletingHistorical, setDeletingHistorical] = useState<StudySessionSummary | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const current = assembly.currentSession;
   const catchUps = assembly.catchUps ?? [];
@@ -1840,6 +1929,23 @@ function StudyAssemblyHome({ assembly, showName }: { assembly: StudyAssembly; sh
     }
   };
 
+  /** D-HIS-08 / RG-HIS-16 (JP 30/11) : suppression d'une séance historique (pilotage requis). */
+  const deleteHistorical = async () => {
+    const s = deletingHistorical;
+    if (!s || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      await deleteHistoricalStudySession(s.id);
+      push({ kind: 'ok', title: t('assembly.study.historicalDeleted') });
+      invalidate();
+    } catch (e) {
+      if (!onPilotDenied(e)) push({ kind: 'error', title: t('assembly.study.deleteFailed'), msg: studyErrMsg(e, t) });
+    } finally {
+      setDeletingBusy(false);
+      setDeletingHistorical(null);
+    }
+  };
+
   const action = !current
     ? null
     : leader
@@ -1938,11 +2044,19 @@ function StudyAssemblyHome({ assembly, showName }: { assembly: StudyAssembly; sh
 
       {leader && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 14 }}>{t('assembly.study.home.modulesTitle')}</div>
-            <div style={{ fontSize: 13, color: 'var(--ink-500)' }}>
-              {canStart ? t('assembly.study.home.startSub') : t('assembly.study.home.modulesSub')}
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{t('assembly.study.home.modulesTitle')}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-500)' }}>
+                {canStart ? t('assembly.study.home.startSub') : t('assembly.study.home.modulesSub')}
+              </div>
             </div>
+            {/* D-HIS-06 (JP 30/11) : saisie de l'historique — pilotage requis ; sans lui, le verrou Caleb tient lieu d'entrée. */}
+            {!pilotLocked && catalog.length > 0 && (
+              <Button size="sm" variant="secondary" iconL={<Icon name="clock" size={14} />} onClick={() => setBackfillOpen(true)}>
+                {t('assembly.study.backfill.open')}
+              </Button>
+            )}
           </div>
           {/* RG-BER-22 (JP 29/10) : UN seul verrou Caleb, au-dessus des unités, à la place des *Commencer*. */}
           {pilotLocked && <HierarchyLockedCompact context="study" canSubscribe={lockCanSubscribe} />}
@@ -2088,25 +2202,38 @@ function StudyAssemblyHome({ assembly, showName }: { assembly: StudyAssembly; sh
                     {history.map((s) => {
                       // RG-ETU-08 / D-ETU-09 : aucun résultat ouvert pendant la CORRECTION (échange des écrans).
                       const clickable = s.status !== 'CORRECTION';
+                      // D-HIS-08 (JP 30/11) : seule une séance historique se supprime, par le pilote.
+                      const deletable = !!s.historical && !pilotLocked;
                       return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          disabled={!clickable}
-                          onClick={() => clickable && setResultsId(s.id)}
-                          style={{ ...rowStyle, width: '100%', textAlign: 'left', cursor: clickable ? 'pointer' : 'default', color: 'var(--ink-900)' }}
-                        >
-                          <span style={{ fontWeight: 500, whiteSpace: 'nowrap', fontSize: 13 }}>{fmtInstant(s.openedAt)}</span>
-                          <span style={{ flex: 1, minWidth: 0 }}>
-                            <span style={{ display: 'block', fontSize: 13.5 }}>{lessonLabel(s, t)}</span>
-                            {rangeLine(s, t) && <span style={{ display: 'block', color: 'var(--ink-600)', fontSize: 12.5 }}>{rangeLine(s, t)}</span>}
-                          </span>
-                          <span style={{ fontSize: 12.5, color: 'var(--ink-500)', whiteSpace: 'nowrap' }}>
-                            {t('assembly.study.leader.respondents', { count: s.copyCount })}
-                          </span>
-                          <StudyStatusBadge status={s.status} />
-                          {clickable && <Icon name="chevRight" size={14} />}
-                        </button>
+                        <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            disabled={!clickable}
+                            onClick={() => clickable && setResultsId(s.id)}
+                            style={{ ...rowStyle, flex: 1, minWidth: 0, textAlign: 'left', cursor: clickable ? 'pointer' : 'default', color: 'var(--ink-900)' }}
+                          >
+                            <span style={{ fontWeight: 500, whiteSpace: 'nowrap', fontSize: 13 }}>{fmtInstant(s.openedAt)}</span>
+                            <span style={{ flex: 1, minWidth: 0 }}>
+                              <span style={{ display: 'block', fontSize: 13.5 }}>{lessonLabel(s, t)}</span>
+                              {rangeLine(s, t) && <span style={{ display: 'block', color: 'var(--ink-600)', fontSize: 12.5 }}>{rangeLine(s, t)}</span>}
+                            </span>
+                            <span style={{ fontSize: 12.5, color: 'var(--ink-500)', whiteSpace: 'nowrap' }}>
+                              {t('assembly.study.leader.respondents', { count: s.copyCount })}
+                            </span>
+                            <HistoricalBadge session={s} />
+                            <StudyStatusBadge status={s.status} />
+                            {clickable && <Icon name="chevRight" size={14} />}
+                          </button>
+                          {deletable && (
+                            <IconButton
+                              danger
+                              icon={<Icon name="trash" size={14} />}
+                              title={t('assembly.study.deleteHistorical')}
+                              aria-label={t('assembly.study.deleteHistorical')}
+                              onClick={() => setDeletingHistorical(s)}
+                            />
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -2154,6 +2281,38 @@ function StudyAssemblyHome({ assembly, showName }: { assembly: StudyAssembly; sh
         />
       )}
       {copy && <StudyCopyModal copyId={copy.id} canAdjust={copy.canAdjust} onClose={() => setCopy(null)} />}
+      {backfillOpen && (
+        <StudyBackfillModal
+          assembly={assembly}
+          catalog={catalog}
+          onClose={() => setBackfillOpen(false)}
+          // D-HIS-05 / RG-BER-23 : refus Caleb → verrou existant et relecture de `/study/me`, jamais un toast.
+          onLocked={(canSubscribe) => {
+            setBackfillOpen(false);
+            setPilotDenied({ canSubscribe });
+            invalidate();
+          }}
+        />
+      )}
+      {deletingHistorical && (
+        <Modal
+          open
+          onClose={() => setDeletingHistorical(null)}
+          title={t('common.deleteTitle')}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setDeletingHistorical(null)}>{t('common.cancel')}</Button>
+              <Button variant="danger" disabled={deletingBusy} onClick={() => void deleteHistorical()}>
+                {deletingBusy ? t('common.deleting') : t('assembly.study.deleteHistorical')}
+              </Button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>
+            {t('assembly.study.deleteHistoricalConfirm', { lesson: lessonLabel(deletingHistorical, t) })}
+          </p>
+        </Modal>
+      )}
     </section>
   );
 }

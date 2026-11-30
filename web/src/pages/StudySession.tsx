@@ -501,8 +501,11 @@ function StudySessionView({ sessionId, userId }: { sessionId: string; userId: st
           <Badge tone={s.status === 'TERMINEE' ? 'ok' : s.status === 'CORRECTION' ? 'earth' : 'warn'} dot>
             {t(`assembly.study.status.${s.status}`)}
           </Badge>
+          {/* D-HIS-01 (JP 30/11) : séance saisie dans l'historique (TERMINEE, notes seules). */}
+          {s.historical && <Badge tone="earth">{t('assembly.study.historicalBadge')}</Badge>}
           <span style={{ fontSize: 13, color: 'var(--ink-500)' }}>{s.unitName}</span>
         </div>
+        {s.historical && <Notice icon="history" tone="green">{t('assembly.study.historicalBanner')}</Notice>}
 
         {offline && (
           <Notice icon="warning" tone="warn">

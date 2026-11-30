@@ -12,7 +12,9 @@ import { StudyCopySheet, StudyLanguagePill, studyLanguagesToMark } from '@/compo
 import { colors, fonts, radii } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { GuestKindBadge } from '@/components/AssemblyGuestEditor';
 import {
+  getGuestStudyProgress,
   getMemberStudyProgress,
   getMyStudyProgress,
   getStudyCopy,
@@ -36,7 +38,10 @@ import { goBack } from '@/utils/navigation';
  *       D-ETU-08 : notes et leçons faites, jamais le contenu des copies) ;</li>
  *   <li>`?mine=1` — *Ma progression* (D-ETU-10) : leçons faites par unité (3 / 5), note de chaque
  *       leçon (la meilleure, D-ETU-18) et note cumulée, toutes assemblées confondues (RG-ETU-17) ;</li>
- *   <li>`?userId=` — la même vue pour un membre, ouverte depuis l'avancement de son assemblée.</li>
+ *   <li>`?userId=` — la même vue pour un membre, ouverte depuis l'avancement de son assemblée ;</li>
+ *   <li>`?guestId=` — D-HIS-10 (JP 30/11) : la même vue pour une personne SANS L'APPLICATION (lot
+ *       JRN), ouverte depuis la section « Sans l'application » de l'avancement (dirigeants de
+ *       l'assemblée seulement, `GET /guests/{id}/progress`).</li>
  * </ul>
  * `bestCopyId` n'ouvre la copie que pour soi ou pour un dirigeant (`leader`), comme le dit le
  * contrat §4.8 ; le serveur refuse de toute façon les autres (RG-ETU-13).
@@ -51,10 +56,19 @@ import { goBack } from '@/utils/navigation';
  * aucun paiement (D-ABO-13).
  */
 export default function StudyProgressScreen() {
-  const params = useLocalSearchParams<{ unitId?: string; mine?: string; userId?: string; leader?: string; lang?: string }>();
+  const params = useLocalSearchParams<{
+    unitId?: string;
+    mine?: string;
+    userId?: string;
+    guestId?: string;
+    leader?: string;
+    lang?: string;
+  }>();
   const unitId = typeof params.unitId === 'string' && params.unitId ? params.unitId : null;
   const userId = typeof params.userId === 'string' && params.userId ? params.userId : null;
-  const mine = !unitId && !userId;
+  // D-HIS-10 (JP 30/11) : personne sans l'application.
+  const guestId = typeof params.guestId === 'string' && params.guestId ? params.guestId : null;
+  const mine = !unitId && !userId && !guestId;
   const { t } = useLanguage();
   const { me } = useAuth();
   /**
@@ -78,7 +92,14 @@ export default function StudyProgressScreen() {
   const load = useCallback(async () => {
     try {
       if (unitId) setUnit(await getStudyUnitProgress(unitId));
-      else setPerson(await (userId ? getMemberStudyProgress(userId) : getMyStudyProgress()));
+      else
+        setPerson(
+          await (guestId
+            ? getGuestStudyProgress(guestId)
+            : userId
+              ? getMemberStudyProgress(userId)
+              : getMyStudyProgress()),
+        );
       setError(null);
       setLocked(null);
     } catch (e: any) {
@@ -92,7 +113,7 @@ export default function StudyProgressScreen() {
     } finally {
       setLoading(false);
     }
-  }, [unitId, userId, t]);
+  }, [unitId, userId, guestId, t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -115,7 +136,8 @@ export default function StudyProgressScreen() {
   };
 
   // Lien vers la copie : soi, ou dirigeant de l'assemblée (contrat §4.8).
-  const canOpenCopy = mine || (!!person && person.userId === me?.id) || params.leader === '1';
+  // D-HIS-09 (JP 30/11) : `userId` nullable (personne sans l'application) — jamais égal à `me.id`.
+  const canOpenCopy = mine || (!!person && !!person.userId && person.userId === me?.id) || params.leader === '1';
 
   const openCopy = async (l: StudyLessonProgress) => {
     if (!l.bestCopyId || opening) return;
@@ -148,6 +170,10 @@ export default function StudyProgressScreen() {
       </View>
       <Text style={styles.kicker}>{kicker}</Text>
       <Text style={styles.title}>{title}</Text>
+      {/* D-HIS-10 (JP 30/11) : progression d'une personne sans l'application. */}
+      {!!person && (person.withoutApp ?? false) && (
+        <Text style={styles.withoutAppPill}>{t('study.withoutAppBadge')}</Text>
+      )}
 
       {!!error && <ErrorBanner message={error} onRetry={load} />}
 
@@ -237,6 +263,43 @@ function UnitView({ unit, refLanguage }: { unit: StudyUnitProgress; refLanguage:
                 <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
               </Pressable>
             ))
+          )}
+          {/* D-HIS-10 (JP 30/11) : personnes sans l'application — servies aux seuls dirigeants de
+              l'assemblée (`guests` vide sinon, ou absent d'un serveur antérieur). */}
+          {(m.guests ?? []).length > 0 && (
+            <>
+              <Label style={styles.blockLabel}>{t('study.withoutAppSection')}</Label>
+              {(m.guests ?? []).map((g) => (
+                <Pressable
+                  key={g.guestId}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/study/progress',
+                      params: { guestId: g.guestId, leader: unit.leader ? '1' : '0', lang: refLanguage ?? '' },
+                    })
+                  }
+                  style={({ pressed }) => [styles.row, { opacity: pressed ? 0.9 : 1 }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.nameRow}>
+                      <Text style={[styles.rowTitle, { flexShrink: 1 }]} numberOfLines={1}>
+                        {g.fullName}
+                      </Text>
+                      <GuestKindBadge kind={g.kind} />
+                    </View>
+                    <Text style={styles.rowMeta}>
+                      {t('study.home.lessonsDone', { done: g.lessonsDone, total: m.totalLessons })}
+                    </Text>
+                  </View>
+                  <Text style={styles.score}>
+                    {g.lessonsDone > 0 && g.score != null && g.maxScore != null
+                      ? t('study.score', { score: fmtPoints(g.score, language), max: fmtPoints(g.maxScore, language) })
+                      : '–'}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+                </Pressable>
+              ))}
+            </>
           )}
         </View>
       ))}
@@ -409,4 +472,20 @@ const styles = StyleSheet.create({
   lessonTitle: { fontFamily: fonts.sans, fontSize: 14, color: colors.ink },
   rowMeta: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 2 },
   score: { fontFamily: fonts.mono, fontSize: 13.5, color: colors.moss },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  withoutAppPill: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    color: colors.earthDeep,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: colors.earth,
+    overflow: 'hidden',
+  },
 });
