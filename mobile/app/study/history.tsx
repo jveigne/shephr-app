@@ -31,6 +31,7 @@ import {
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
+import { READ_TIMEOUT_MS, isTransportFailure } from '@/services/offline/network';
 import { fmtPoints, toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { goBack } from '@/utils/navigation';
@@ -97,7 +98,8 @@ export default function StudyHistoryScreen() {
   const load = useCallback(async () => {
     if (!unitId) return;
     try {
-      const [cat, ppl] = await Promise.all([getStudyCatalog(unitId), getStudyHistoryPeople(unitId)]);
+      const opts = { timeout: READ_TIMEOUT_MS };
+      const [cat, ppl] = await Promise.all([getStudyCatalog(unitId, opts), getStudyHistoryPeople(unitId, opts)]);
       setCatalog(cat);
       setPeople(ppl);
       setLocked(false);
@@ -110,7 +112,9 @@ export default function StudyHistoryScreen() {
         setLocked(true);
         setLoadError(null);
       } else {
-        setLoadError(studyErrorMessage(e, t));
+        // RG-HL-30 (JP 07/12, lot OFF-1, §7.10) : en ligne seulement — délai court, « Disponible avec du réseau » plutôt qu'un
+        // spinner sans fin ou une erreur technique quand le réseau manque.
+        setLoadError(isTransportFailure(e) ? t('offline.onlineOnly') : studyErrorMessage(e, t));
       }
       return null;
     } finally {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,6 @@ import {
   Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
@@ -37,7 +36,32 @@ import {
   type UnitPledgeDetail,
   type ZoneUnitStatus,
 } from '@/services/goalsApi';
-import { listCountries, listLocalities, listZones } from '@/services/orgApi';
+import {
+  listCountries,
+  listLocalities,
+  listZones,
+  type CountrySummary,
+  type LocalitySummary,
+  type ZoneSummary,
+} from '@/services/orgApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { useOutbox } from '@/services/offline/outbox';
+import { GOALS_ACTIVE_MAX_AGE_MS, GOALS_ACTIVE_RESOURCE } from '@/services/offline/goalsLocal';
+import {
+  LEAD_AGE_LONG,
+  LEAD_AGE_MID,
+  LEAD_ORG_COUNTRIES,
+  LEAD_ORG_LOCALITIES,
+  LEAD_ORG_ZONES,
+  leadGoalsAgg,
+  leadGoalsPerimeter,
+  leadGoalsRegions,
+  leadGoalsUnit,
+  leadGoalsUnits,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /** Regroupement d'assemblées par ville (localityName) — clé stable même sans localityId. */
 interface CityUnitsGroup {
@@ -88,6 +112,11 @@ interface Perimeter {
  * géographique porté) et, depuis le Lot 3.5, de tout dirigeant dont la visibilité ne vient que de
  * son sous-arbre de personnes. On retombe alors sur `GET /goals/me/aggregate`, comme le web
  * (`Goals.tsx`, `PerimeterBlock node={null}`).
+ *
+ * <p>D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — But (`goals.active`, OFF-4), noms des nœuds (`lead.org.*`),
+ * agrégats (`lead.goals.*` : périmètre et nœuds portés préchargés, villes / régions / détails gardés à l'ouverture,
+ * index LRU). Hors ligne : « Données du … », une année ou une vue jamais consultée dit « Pas encore enregistré… ».
+ * Jamais recalculés : les saisies en attente d'envoi n'y sont pas comptées (ligne dédiée).
  */
 export default function GoalAggregatesScreen({
   zoneIds,
@@ -107,41 +136,55 @@ export default function GoalAggregatesScreen({
   // (`requireSubCoordinatorLeader`, superAdmin exclu) : ne pas l'appeler pour un COORDINATEUR,
   // dont le périmètre passe par les agrégats de ses nations.
   const canDrillMyUnits = isSubCoordinatorLeader(me);
-  const [goal, setGoal] = useState<ActiveGoal | null>(null);
-  const [perimeters, setPerimeters] = useState<Perimeter[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [noGoal, setNoGoal] = useState(false);
+  const { online } = useNetworkStatus();
+  const goalRes = useOfflineResource<ActiveGoal>(GOALS_ACTIVE_RESOURCE, ({ timeout }) => getActiveGoal({ timeout }), {
+    maxAgeMs: GOALS_ACTIVE_MAX_AGE_MS,
+  });
+  const goal = goalRes.data;
+  const zonesRes = useLeadResource<ZoneSummary[]>(LEAD_ORG_ZONES, ({ timeout }) => listZones({ timeout }), {
+    maxAgeMs: LEAD_AGE_LONG,
+    revalidateOnFocus: false,
+    enabled: zoneIds.length > 0,
+  });
+  const localitiesRes = useLeadResource<LocalitySummary[]>(
+    LEAD_ORG_LOCALITIES,
+    ({ timeout }) => listLocalities({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false, enabled: cityIds.length > 0 },
+  );
+  const countriesRes = useLeadResource<CountrySummary[]>(
+    LEAD_ORG_COUNTRIES,
+    ({ timeout }) => listCountries({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false, enabled: countryIds.length > 0 },
+  );
+  const loading = goalRes.loading && online;
+  // Aucun But quinquennal actif (404, ressource retirée) : écran « pas de But ».
+  const noGoal = !goal && (goalRes.error as { response?: { status?: number } } | null)?.response?.status === 404;
+  const goalLine = useLeadOfflineLine(goal ? null : goalRes);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const year = selectedYear ?? goal?.currentYear ?? null;
 
-  const load = useCallback(async () => {
-    try {
-      const g = await getActiveGoal();
-      setGoal(g);
-      setNoGoal(false);
-      const [zonesR, localitiesR, countriesR] = await Promise.allSettled([
-        zoneIds.length > 0 ? listZones() : Promise.resolve([]),
-        cityIds.length > 0 ? listLocalities() : Promise.resolve([]),
-        countryIds.length > 0 ? listCountries() : Promise.resolve([]),
-      ]);
-      const zones = zonesR.status === 'fulfilled' ? zonesR.value : [];
-      const localities = localitiesR.status === 'fulfilled' ? localitiesR.value : [];
-      const countries = countriesR.status === 'fulfilled' ? countriesR.value : [];
+  const zones = zonesRes.data;
+  const localities = localitiesRes.data;
+  const countries = countriesRes.data;
+  const zoneKey = zoneIds.join(',');
+  const cityKey = cityIds.join(',');
+  const countryKey = countryIds.join(',');
+  const perimeters = useMemo(() => {
       const list: Perimeter[] = [];
       // Multi-rattachements : une section par région / ville / nation portée, chacune agrégée sur
       // SA branche de l'arbre (RG-BQ-02 — une somme, plus rien à départager).
       for (const id of zoneIds) {
-        const name = zones.find((z) => z.id === id)?.name;
+        const name = zones?.find((z) => z.id === id)?.name;
         list.push({ level: 'zones', entityId: id, title: name ? t('goalsAgg.myZoneNamed', { name }) : t('goalsAgg.myZone') });
       }
       for (const id of cityIds) {
-        const name = localities.find((l) => l.id === id)?.name;
+        const name = localities?.find((l) => l.id === id)?.name;
         list.push({ level: 'cities', entityId: id, title: name ? t('goalsAgg.myCityNamed', { name }) : t('goalsAgg.myCity') });
       }
       for (const id of countryIds) {
-        const name = countries.find((c) => c.id === id)?.name;
+        const name = countries?.find((c) => c.id === id)?.name;
         list.push({ level: 'countries', entityId: id, title: name ? t('goalsAgg.myCountryNamed', { name }) : t('goalsAgg.myCountry') });
       }
       // Aucun nœud porté (DIRIGEANT_UNITE, ou dirigeant dont la visibilité ne vient que de son
@@ -149,28 +192,16 @@ export default function GoalAggregatesScreen({
       if (list.length === 0) {
         list.push({ level: null, entityId: null, title: t('goalsAgg.myPerimeter') });
       }
-      setPerimeters(list);
-    } catch (e: any) {
-      if (e?.response?.status === 404) setNoGoal(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [zoneIds.join(','), cityIds.join(','), countryIds.join(','), t]);
+      return list;
+    // Les listes d'ids sont recréées à chaque rendu : leurs clés jointes suffisent.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoneKey, cityKey, countryKey, zones, localities, countries, t]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useFocusEffect(
-    useCallback(() => {
-      setRefreshKey((k) => k + 1);
-    }, []),
-  );
-
+  // Chaque section se revalide elle-même au focus (local d'abord) ; le tirer-pour-rafraîchir les remonte (`refreshKey`).
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await load();
+      await Promise.allSettled([goalRes.refresh(), zonesRes.refresh(), localitiesRes.refresh(), countriesRes.refresh()]);
       setRefreshKey((k) => k + 1);
     } finally {
       setRefreshing(false);
@@ -191,10 +222,16 @@ export default function GoalAggregatesScreen({
     return (
       <ScreenShell>
         <View style={{ alignItems: 'center', paddingTop: 80, paddingHorizontal: 24 }}>
-          <Text style={styles.emptyTitle}>{t('goalsAgg.noGoalTitle')}</Text>
-          <Text style={styles.emptyHint}>
-            {t('goalsAgg.noGoalHint')}
-          </Text>
+          {goalLine && !noGoal ? (
+            <Text style={styles.emptyHint}>{goalLine}</Text>
+          ) : (
+            <>
+              <Text style={styles.emptyTitle}>{t('goalsAgg.noGoalTitle')}</Text>
+              <Text style={styles.emptyHint}>
+                {t('goalsAgg.noGoalHint')}
+              </Text>
+            </>
+          )}
         </View>
       </ScreenShell>
     );
@@ -267,37 +304,31 @@ type SectionError = 'denied' | 'failed';
 
 function AggregateSection({ perimeter, goal, year }: { perimeter: Perimeter; goal: ActiveGoal; year: number }) {
   const { t } = useLanguage();
-  const [lines, setLines] = useState<AggregateLine[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<SectionError | null>(null);
+  const { online } = useNetworkStatus();
+  const pendingWrites = useOutbox().pending.length > 0;
+  const { level, entityId } = perimeter;
+  // Nœud porté → agrégat de CE nœud ; sinon somme à plat de mon sous-arbre (DIRIGEANT_UNITE).
+  const res = useLeadResource<AggregateLine[]>(
+    level != null && entityId != null ? leadGoalsAgg(level, entityId, year) : leadGoalsPerimeter(year),
+    ({ timeout }) =>
+      level != null && entityId != null
+        ? getAggregate(level, entityId, year, { timeout })
+        : getMyPerimeterAggregate(year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
+  );
+  const status = (res.error as { response?: { status?: number } } | null)?.response?.status;
+  // ⚠ Un REFUS n'est pas un zéro (chantier 16/08). L'ancien `setLines([])` affichait la
+  // section avec le nom de la région en titre et des zéros partout, indiscernables d'un vrai
+  // zéro : l'utilisateur croyait l'information vraie. On dit explicitement qu'on n'a pas pu
+  // lire ; les autres sections restent lisibles, l'écran n'est pas mis en erreur globale.
+  const error: SectionError | null =
+    status === 403 ? 'denied' : res.error && !res.data && online ? 'failed' : null;
+  const lines = error ? [] : (res.data ?? []);
+  const loading = res.loading && online;
+  const offlineLine = useLeadOfflineLine(res);
 
   const currency = goal.defaultCurrency;
   const categories = [...goal.categories].sort((a, b) => a.displayOrder - b.displayOrder);
-
-  const load = useCallback(async () => {
-    try {
-      // Nœud porté → agrégat de CE nœud ; sinon somme à plat de mon sous-arbre (DIRIGEANT_UNITE).
-      setLines(
-        perimeter.level != null && perimeter.entityId != null
-          ? await getAggregate(perimeter.level, perimeter.entityId, year)
-          : await getMyPerimeterAggregate(year),
-      );
-      setError(null);
-    } catch (e: any) {
-      // ⚠ Un REFUS n'est pas un zéro (chantier 16/08). L'ancien `setLines([])` affichait la
-      // section avec le nom de la région en titre et des zéros partout, indiscernables d'un vrai
-      // zéro : l'utilisateur croyait l'information vraie. On dit explicitement qu'on n'a pas pu
-      // lire ; les autres sections restent lisibles, l'écran n'est pas mis en erreur globale.
-      setLines([]);
-      setError(e?.response?.status === 403 ? 'denied' : 'failed');
-    } finally {
-      setLoading(false);
-    }
-  }, [perimeter.level, perimeter.entityId, year]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   const lineFor = (categoryId: string) => lines.find((l) => l.categoryId === categoryId) ?? null;
 
@@ -311,6 +342,10 @@ function AggregateSection({ perimeter, goal, year }: { perimeter: Perimeter; goa
       <View style={styles.sectionRow}>
         <Text style={styles.sectionTitle}>{perimeter.title}</Text>
       </View>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
+      {pendingWrites && !!res.data && !error && (
+        <Text style={styles.savedAt}>{t('offline.lead.pendingNotCounted')}</Text>
+      )}
 
       {loading ? (
         <ActivityIndicator color={colors.moss} style={{ marginTop: 18 }} />
@@ -330,7 +365,7 @@ function AggregateSection({ perimeter, goal, year }: { perimeter: Perimeter; goa
             {t(error === 'denied' ? 'goalsAgg.deniedHint' : 'goalsAgg.loadErrorHint')}
           </Text>
         </Card>
-      ) : (
+      ) : !res.data ? null : (
         <View style={{ gap: 8, marginTop: 10 }}>
           {categories.map((category) => {
             const meta = goalCategoryMeta(category.code);
@@ -368,68 +403,50 @@ function AggregateSection({ perimeter, goal, year }: { perimeter: Perimeter; goa
  */
 function MyUnitsBlock({ year, goal }: { year: number; goal: ActiveGoal }) {
   const { t } = useLanguage();
-  const [units, setUnits] = useState<ZoneUnitStatus[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedCity, setSelectedCity] = useState<string | null>(null);
-  const [cityAggregates, setCityAggregates] = useState<Record<string, AggregateLine[]>>({});
+  const { online } = useNetworkStatus();
+  const unitsRes = useLeadResource<ZoneUnitStatus[]>(
+    leadGoalsUnits(year),
+    ({ timeout }) => getMyUnits(year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
+  );
+  const units = useMemo(() => unitsRes.data ?? [], [unitsRes.data]);
+  const loading = unitsRes.loading && online;
+  // Ville choisie, rangée sous l'année : changer d'année revient à la liste des villes.
+  const [selected, setSelected] = useState<{ year: number; key: string } | null>(null);
+  const selectedCity = selected && selected.year === year ? selected.key : null;
+  const setSelectedCity = (key: string | null) => setSelected(key == null ? null : { year, key });
   const [detailUnit, setDetailUnit] = useState<ZoneUnitStatus | null>(null);
-  const [detail, setDetail] = useState<UnitPledgeDetail[] | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const localitiesRes = useLeadResource<LocalitySummary[]>(
+    LEAD_ORG_LOCALITIES,
+    ({ timeout }) => listLocalities({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const detailRes = useLeadResource<UnitPledgeDetail[]>(
+    detailUnit ? leadGoalsUnit(detailUnit.unitId, year) : null,
+    ({ timeout }) => getUnitDetail(detailUnit?.unitId ?? '', year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'details' },
+  );
+  const detail = detailRes.data;
+  const detailLoading = detailRes.loading && online;
 
   const currency = goal.defaultCurrency;
   const categories = [...goal.categories].sort((a, b) => a.displayOrder - b.displayOrder);
   const fmtValue = (category: GoalCategory, v: number) =>
     category.unitType === 'CURRENCY' ? fmtAmount(v, currency) : `${v} ${category.unitLabel ?? ''}`.trim();
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    getMyUnits(year)
-      .then((us) => { if (!cancelled) setUnits(us); })
-      .catch(() => { if (!cancelled) setUnits([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [year]);
-
-  useEffect(() => {
-    setSelectedCity(null);
-  }, [year]);
-
   const cityGroups = useMemo(() => groupUnitsByCity(units), [units]);
   const showCityStep = cityGroups.length > 1;
   const showingCityList = showCityStep && selectedCity == null;
-  const cityKeysSignature = cityGroups.map((g) => g.key).join('|');
-
   // Résumé « comme un coordinateur » (UC-LDR-06 ter) : cumul + engagement effectif par catégorie,
   // par ville — sans le versé (pas d'endpoint bulk équivalent à getRegionsSummary pour les villes).
-  useEffect(() => {
-    if (!showingCityList) return;
-    let cancelled = false;
-    (async () => {
-      const localities = await listLocalities().catch(() => []);
-      const idByName = new Map(localities.map((l) => [l.name, l.id]));
-      const entries = await Promise.all(
-        cityGroups.map(async (g) => {
-          const localityId = g.name ? idByName.get(g.name) : undefined;
-          if (!localityId) return [g.key, [] as AggregateLine[]] as const;
-          const lines = await getAggregate('cities', localityId, year).catch(() => [] as AggregateLine[]);
-          return [g.key, lines] as const;
-        }),
-      );
-      if (!cancelled) setCityAggregates(Object.fromEntries(entries));
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showingCityList, cityKeysSignature, year]);
+  // D-HL-37 : un agrégat par ville, gardé à l'ouverture (`CityAggregateLines`, index LRU).
+  const idByName = useMemo(
+    () => new Map((localitiesRes.data ?? []).map((l) => [l.name, l.id])),
+    [localitiesRes.data],
+  );
 
   const openDetail = (u: ZoneUnitStatus) => {
     setDetailUnit(u);
-    setDetail(null);
-    setDetailLoading(true);
-    getUnitDetail(u.unitId, year)
-      .then(setDetail)
-      .catch(() => setDetail([]))
-      .finally(() => setDetailLoading(false));
   };
 
   if (loading || units.length === 0) return null;
@@ -461,7 +478,7 @@ function MyUnitsBlock({ year, goal }: { year: number; goal: ActiveGoal }) {
           ? cityGroups.map((g) => {
               const submitted = g.units.reduce((n, u) => n + u.submittedMembers, 0);
               const total = g.units.reduce((n, u) => n + u.totalMembers, 0);
-              const lines = cityAggregates[g.key];
+              const localityId = g.name ? idByName.get(g.name) : undefined;
               return (
                 <Pressable key={g.key} onPress={() => setSelectedCity(g.key)} style={styles.cityCard}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -476,21 +493,12 @@ function MyUnitsBlock({ year, goal }: { year: number; goal: ActiveGoal }) {
                       <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
                     </View>
                   </View>
-                  {lines == null ? (
-                    <ActivityIndicator color={colors.moss} size="small" style={{ marginTop: 8 }} />
-                  ) : lines.length > 0 ? (
-                    <View style={{ marginTop: 8, gap: 2 }}>
-                      {categories.map((category) => {
-                        const line = lines.find((l) => l.categoryId === category.id);
-                        const eff = line?.effectiveAmount ?? line?.effectiveCount ?? 0;
-                        return (
-                          <Text key={category.id} style={styles.listItem}>
-                            {goalName(category)} : {fmtValue(category, eff)}
-                          </Text>
-                        );
-                      })}
-                    </View>
-                  ) : null}
+                  <CityAggregateLines
+                    localityId={localityId ?? null}
+                    year={year}
+                    categories={categories}
+                    fmtValue={fmtValue}
+                  />
                 </Pressable>
               );
             })
@@ -537,6 +545,49 @@ function MyUnitsBlock({ year, goal }: { year: number; goal: ActiveGoal }) {
   );
 }
 
+/**
+ * Agrégat d'une ville de « Mes assemblées » — D-HL-37 (JP 08/12) : gardé à l'ouverture (index LRU
+ * `lead.details-idx`), affiché depuis le téléphone ; rien de gardé hors ligne → rien (la ville reste cliquable).
+ */
+function CityAggregateLines({
+  localityId,
+  year,
+  categories,
+  fmtValue,
+}: {
+  localityId: string | null;
+  year: number;
+  categories: GoalCategory[];
+  fmtValue: (category: GoalCategory, v: number) => string;
+}) {
+  const { online } = useNetworkStatus();
+  const res = useLeadResource<AggregateLine[]>(
+    localityId ? leadGoalsAgg('cities', localityId, year) : null,
+    ({ timeout }) => getAggregate('cities', localityId ?? '', year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'details', revalidateOnFocus: false },
+  );
+  const lines = res.data;
+  if (!lines) {
+    return res.loading && online ? (
+      <ActivityIndicator color={colors.moss} size="small" style={{ marginTop: 8 }} />
+    ) : null;
+  }
+  if (lines.length === 0) return null;
+  return (
+    <View style={{ marginTop: 8, gap: 2 }}>
+      {categories.map((category) => {
+        const line = lines.find((l) => l.categoryId === category.id);
+        const eff = line?.effectiveAmount ?? line?.effectiveCount ?? 0;
+        return (
+          <Text key={category.id} style={styles.listItem}>
+            {goalName(category)} : {fmtValue(category, eff)}
+          </Text>
+        );
+      })}
+    </View>
+  );
+}
+
 /** Détail (lecture seule) des engagements d'une assemblée du sous-arbre (Lot 4.7 mobile). */
 function UnitDetailModal({
   unit,
@@ -554,10 +605,12 @@ function UnitDetailModal({
   onClose: () => void;
 }) {
   const { t } = useLanguage();
+  const { online } = useNetworkStatus();
   const currency = goal.defaultCurrency;
   const catByCode = new Map(goal.categories.map((c) => [c.code, c]));
 
   if (unit == null) return null;
+  const offline = !online && detail == null;
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
@@ -567,6 +620,8 @@ function UnitDetailModal({
 
           {loading ? (
             <ActivityIndicator color={colors.moss} style={{ marginTop: 14 }} />
+          ) : offline ? (
+            <Text style={styles.listItem}>{t('offline.lead.notOnPhone')}</Text>
           ) : (
             <View style={{ marginTop: 10, gap: 8 }}>
               {(detail ?? []).map((d) => {
@@ -619,13 +674,15 @@ function CityStatusBadge({ submitted, total }: { submitted: number; total: numbe
 /** Lot V1 — cumuls d'une Nation détaillés PAR RÉGION (la vue Coordinateur s'arrête à la Région). */
 function RegionsSummaryBlock({ nationId, year, goal }: { nationId: string; year: number; goal: ActiveGoal }) {
   const { t } = useLanguage();
-  const [data, setData] = useState<Awaited<ReturnType<typeof getRegionsSummary>> | null>(null);
+  const res = useLeadResource<Awaited<ReturnType<typeof getRegionsSummary>>>(
+    leadGoalsRegions(nationId, year),
+    ({ timeout }) => getRegionsSummary(nationId, year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'details' },
+  );
+  const data = res.data;
+  const offlineLine = useLeadOfflineLine(data ? res : null);
   const currency = goal.defaultCurrency;
   const catByCode = new Map(goal.categories.map((c) => [c.code, c]));
-
-  useEffect(() => {
-    getRegionsSummary(nationId, year).then(setData).catch(() => setData(null));
-  }, [nationId, year]);
 
   if (!data || data.regions.length === 0) return null;
   const heading = data.regionLabel === 'STATE' ? t('views.statesHeading') : t('views.regionsHeading');
@@ -645,6 +702,7 @@ function RegionsSummaryBlock({ nationId, year, goal }: { nationId: string; year:
       <Label style={{ marginBottom: 8 }}>
         {heading}{data.nationName ? ` — ${data.nationName}` : ''}
       </Label>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
       {data.regions.map((r) => (
         <View key={r.regionId} style={{ marginBottom: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -699,6 +757,7 @@ export function UnitStatusBadge({ unit }: { unit: ZoneUnitStatus }) {
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   viewChip: {
     alignSelf: 'flex-start',
     backgroundColor: colors.earthDeep + '1F',

@@ -8,6 +8,7 @@ import Label from '@/components/Label';
 import ErrorBanner from '@/components/ErrorBanner';
 import StudyCityLock from '@/components/StudyCityLock';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
+import { READ_TIMEOUT_MS, isTransportFailure } from '@/services/offline/network';
 import { StudyCopySheet, StudyLanguagePill, studyLanguagesToMark } from '@/components/StudyQuestionList';
 import { colors, fonts, radii } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -91,14 +92,15 @@ export default function StudyProgressScreen() {
 
   const load = useCallback(async () => {
     try {
-      if (unitId) setUnit(await getStudyUnitProgress(unitId));
+      const opts = { timeout: READ_TIMEOUT_MS };
+      if (unitId) setUnit(await getStudyUnitProgress(unitId, undefined, opts));
       else
         setPerson(
           await (guestId
-            ? getGuestStudyProgress(guestId)
+            ? getGuestStudyProgress(guestId, opts)
             : userId
-              ? getMemberStudyProgress(userId)
-              : getMyStudyProgress()),
+              ? getMemberStudyProgress(userId, opts)
+              : getMyStudyProgress(opts)),
         );
       setError(null);
       setLocked(null);
@@ -108,7 +110,9 @@ export default function StudyProgressScreen() {
         setLocked({ canSubscribe: denied.canSubscribe, nodeId: denied.nodeId });
         setError(null);
       } else {
-        setError(studyErrorMessage(e, t));
+        // RG-HL-30 (JP 07/12, lot OFF-1, §7.10) : en ligne seulement — délai court, « Disponible avec du réseau » plutôt qu'un
+        // spinner sans fin ou une erreur technique quand le réseau manque.
+        setError(isTransportFailure(e) ? t('offline.onlineOnly') : studyErrorMessage(e, t));
       }
     } finally {
       setLoading(false);

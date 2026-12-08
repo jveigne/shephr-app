@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Card from '@/components/Card';
@@ -10,7 +10,9 @@ import {
   type EventHierarchyStats,
   type EventHierarchyUnitStats,
 } from '@/services/eventsApi';
-import { hierarchyAccessDenied, moduleAccessDenied } from '@/services/entitlementsApi';
+import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { getNetworkSnapshot } from '@/services/offline/network';
+import { LEAD_AGE_MID, leadStats, useLeadOfflineLine, useLeadResource } from '@/services/offline/leadCache';
 import { fmtIsoDay } from '@/utils/meetingReport';
 
 /**
@@ -25,6 +27,10 @@ import { fmtIsoDay } from '@/utils/meetingReport';
  * <p>Un 403 `MODULE_ACCESS_DENIED` / HIERARCHIE_SUIVI appelle `onDenied` (l'écran affiche le verrou
  * UNIQUE, jamais un toast) ; un refus d'un autre module (ministère sans EVENTS) masque le bloc.
  * Pas de react-query : useState + useEffect, rechargé par `refreshKey` et par la période.
+ *
+ * <p>D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6) : chiffres de la période gardés à l'ouverture (`lead.stats.*`, index LRU),
+ * affichés d'abord depuis le téléphone ; un 403 HIERARCHIE_SUIVI pose le verrou Caleb mémorisé (statistiques gardées
+ * retirées). Hors ligne : « Données du … », ou « Pas encore enregistré… » pour une période jamais consultée.
  */
 export default function EventHierarchyStatsBlock({
   from,
@@ -39,46 +45,35 @@ export default function EventHierarchyStatsBlock({
 }) {
   const { t, language } = useLanguage();
   const th = (k: string, o?: Record<string, unknown>) => t(`hierarchy.events.${k}`, o);
-  const [loaded, setLoaded] = useState<{ key: string; stats: EventHierarchyStats } | null>(null);
-  const [error, setError] = useState<{ key: string; message: string } | null>(null);
-  const [hidden, setHidden] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-
-  const dataKey = `${from}|${to}`;
-  const requestKey = `${dataKey}|${refreshKey}|${retryKey}`;
-
+  const res = useLeadResource<EventHierarchyStats>(
+    leadStats('events', { from, to }),
+    ({ timeout }) => getEventHierarchyStats(from, to, undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'caleb' }, revalidateOnFocus: false },
+  );
+  const { refresh } = res;
+  const retry = () => {
+    if (getNetworkSnapshot().netOnline) void refresh();
+  };
+  const firstKey = useRef(refreshKey);
   useEffect(() => {
-    let active = true;
-    getEventHierarchyStats(from, to)
-      .then((stats) => {
-        if (!active) return;
-        setLoaded({ key: dataKey, stats });
-        setError(null);
-        setHidden(false);
-      })
-      .catch((e: any) => {
-        if (!active) return;
-        if (hierarchyAccessDenied(e)) {
-          onDenied();
-          return;
-        }
-        if (moduleAccessDenied(e)) {
-          setHidden(true);
-          return;
-        }
-        setError({ key: requestKey, message: e?.response?.data?.message ?? th('loadFailed') });
-      });
-    return () => {
-      active = false;
-    };
-    // `th` / `onDenied` changent à chaque rendu : la clé de requête suffit.
+    if (refreshKey !== firstKey.current && getNetworkSnapshot().netOnline) void refresh();
+  }, [refreshKey, refresh]);
+  const denied = hierarchyAccessDenied(res.error) !== null;
+  useEffect(() => {
+    if (denied) onDenied();
+    // `onDenied` change à chaque rendu : le refus suffit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, dataKey, requestKey]);
+  }, [denied]);
+  const offlineLine = useLeadOfflineLine(res);
 
-  if (hidden) return null;
+  // Refus d'un autre module (ministère sans EVENTS) : bloc masqué, comme avant.
+  if (res.refused && !denied) return null;
 
-  const stats = loaded?.key === dataKey ? loaded.stats : null;
-  const errorMessage = error?.key === requestKey ? error.message : null;
+  const stats = res.data;
+  const errorMessage =
+    res.error && !denied && !stats && !offlineLine
+      ? ((res.error as any)?.response?.data?.message ?? th('loadFailed'))
+      : null;
   const num = (v: number) => v.toLocaleString(language);
 
   return (
@@ -88,10 +83,11 @@ export default function EventHierarchyStatsBlock({
         <Text style={styles.blockTitle}>{th('title')}</Text>
       </View>
 
-      {!!errorMessage && <ErrorBanner message={errorMessage} onRetry={() => setRetryKey((k) => k + 1)} />}
+      {!!errorMessage && <ErrorBanner message={errorMessage} onRetry={retry} />}
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {!stats ? (
-        !errorMessage && (
+        !errorMessage && !offlineLine && (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.moss} />
           </View>
@@ -199,6 +195,7 @@ const styles = StyleSheet.create({
   blockHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
   blockTitle: { fontFamily: fonts.sans, fontSize: 13, fontWeight: '700', color: colors.ink },
   loading: { paddingVertical: 18, alignItems: 'center' },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 4 },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
   tile: {
     flexBasis: '31%',

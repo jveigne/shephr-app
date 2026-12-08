@@ -7,8 +7,10 @@ import Button from '@/components/Button';
 import ErrorBanner from '@/components/ErrorBanner';
 import SelectField from '@/components/SelectField';
 import EventPeriodPicker from '@/components/EventPeriodPicker';
-import { EventRow } from '@/components/EventRow';
+import EventQueueBlocks from '@/components/EventQueueBlocks';
+import { EventRow, EventSavedAt } from '@/components/EventRow';
 import { colors, fonts } from '@/theme';
+import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   getMyEvents,
@@ -16,8 +18,20 @@ import {
   type EventListParams,
   type EventResponse,
   type EventScopesResponse,
+  type MyEventsResponse,
   type Page,
 } from '@/services/eventsApi';
+import { useNetworkStatus } from '@/services/offline/network';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { touchCacheIndex } from '@/services/offline/lotKit';
+import { pendingOpByEvent, useEventsLocal, useEventsSyncTick } from '@/services/offline/eventsLocal';
+import {
+  EVENTS_LISTS_INDEX,
+  EVENTS_LISTS_MAX,
+  LIST_MAX_AGE_MS,
+  listResource,
+  mineResource,
+} from '@/services/offline/eventsCache';
 import { eventActionMessage } from '@/utils/eventErrors';
 import { addDaysLocal, defaultPeriod, monthLocal, periodBounds, todayLocal, type Period } from '@/utils/events';
 
@@ -70,8 +84,22 @@ export default function EventAgenda({
   const today = todayLocal();
   const bounds = periodBounds(period);
 
+  // D-HL-19 (JP 07/12) : ce qui est gardé sur le téléphone (programmations, déclarations, gestes refusés) s'affiche
+  // en tête ; une ligne déjà reçue du serveur (même `clientId`) n'est pas doublée.
+  const [savedClientIds, setSavedClientIds] = useState<ReadonlySet<string>>(() => new Set());
+  const onLoaded = useCallback((events: EventResponse[]) => {
+    setSavedClientIds((prev) => {
+      if (events.every((e) => prev.has(e.clientId))) return prev;
+      const next = new Set(prev);
+      events.forEach((e) => next.add(e.clientId));
+      return next;
+    });
+  }, []);
+
   return (
     <>
+      <EventQueueBlocks savedClientIds={savedClientIds} />
+
       {scopes.scopes.length > 1 && (
         <SelectField
           label={t('events.agenda.node')}
@@ -88,6 +116,7 @@ export default function EventAgenda({
         params={{ ...nodeParams, status: 'PLANNED', to: addDaysLocal(today, -1), order: 'ASC' }}
         empty={t('events.agenda.toCloseEmpty')}
         refreshKey={refreshKey}
+        onLoaded={onLoaded}
       />
       <AgendaBlock
         title={t('events.agenda.upcoming')}
@@ -96,6 +125,7 @@ export default function EventAgenda({
         params={{ ...nodeParams, status: 'PLANNED', from: today, order: 'ASC' }}
         empty={scopes.canPlan ? t('events.agenda.upcomingEmptyPlanner') : t('events.agenda.upcomingEmpty')}
         refreshKey={refreshKey}
+        onLoaded={onLoaded}
       />
 
       <View style={styles.blockHead}>
@@ -109,6 +139,7 @@ export default function EventAgenda({
           tone={colors.moss}
           empty={t('events.agenda.doneEmpty')}
           refreshKey={refreshKey}
+          onLoaded={onLoaded}
         />
       ) : (
         <Text style={styles.blockSub}>{t('events.period.chooseValid')}</Text>
@@ -124,9 +155,15 @@ export default function EventAgenda({
  */
 type AgendaSource = EventListParams | 'mine';
 
-function fetchAgendaPage(source: AgendaSource, page: number): Promise<Page<EventResponse>> {
+/** Ce que garde le cache de la 1re page : une page (`events.list.*`) ou la réponse de « Mes actions » (`events.mine.*`). */
+type FirstPage = Page<EventResponse> | MyEventsResponse;
+
+const pageOf = (v: FirstPage | null): Page<EventResponse> | null =>
+  !v ? null : 'events' in v ? v.events : v;
+
+function fetchAgendaPage(source: AgendaSource, page: number, month: string): Promise<Page<EventResponse>> {
   return source === 'mine'
-    ? getMyEvents(monthLocal(), page, PAGE_SIZE).then((res) => res.events)
+    ? getMyEvents(month, page, PAGE_SIZE).then((res) => res.events)
     : listEvents({ ...source, page, size: PAGE_SIZE });
 }
 
@@ -136,6 +173,11 @@ function fetchAgendaPage(source: AgendaSource, page: number): Promise<Page<Event
  * la vue du simple membre (`EventMemberView`, D-EVT-14), qui marque ses propres lignes (`meId`),
  * liste « Toutes mes actions » (`params="mine"`) et relève les `clientId` reçus (`onLoaded`) pour
  * ne pas doubler une déclaration encore en file.
+ *
+ * <p>D-HL-15 / RG-HL-40 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5.1) : la 1re page vient du téléphone
+ * (`events.list.{hash}`, index LRU de 12 listes ; `events.mine.{mois}` pour « mine ») puis est revalidée en
+ * arrière-plan ; « Voir plus » (pages suivantes) reste EN LIGNE. Un évènement dont un geste attend porte sa
+ * pastille, une suppression en attente le barre (D-HL-19).
  */
 export function AgendaBlock({
   title,
@@ -159,90 +201,83 @@ export function AgendaBlock({
   onLoaded?: (events: EventResponse[]) => void;
 }) {
   const { t } = useLanguage();
-  const [page, setPage] = useState<Page<EventResponse> | null>(null);
-  const [events, setEvents] = useState<EventResponse[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [retrying, setRetrying] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<string | null>(null);
-  /** Un autre filtre peut partir avant que le précédent ne réponde : seule la dernière requête écrit. */
-  const lastRequest = useRef(0);
-  /** Filtre de la liste affichée : après un échec sur un AUTRE filtre, elle ne doit plus se montrer. */
-  const shownParams = useRef<string | null>(null);
+  const { me } = useAuth();
+  const userId = me?.id ?? null;
+  const network = useNetworkStatus();
+  const local = useEventsLocal(userId);
+  const pendingOps = useMemo(() => pendingOpByEvent(local), [local]);
 
   // Les paramètres arrivent en objet neuf à chaque rendu : on s'abonne à leur valeur.
   const paramsKey = JSON.stringify(params);
-  // « En cours » se DÉDUIT de la requête attendue et de la dernière réponse reçue, plutôt que
-  // d'être posé au départ de l'effet (setState synchrone dans un effet, cf. react-hooks).
-  const requestKey = `${paramsKey}#${refreshKey}`;
-  const [settledKey, setSettledKey] = useState<string | null>(null);
-  const loading = settledKey !== requestKey || retrying;
+  const month = monthLocal();
+  const resource = params === 'mine' ? mineResource(month) : listResource(params);
 
-  // Chaîne de promesse plutôt qu'`async` : les mises à jour d'état vivent dans les callbacks de
-  // la réponse, jamais dans le corps de l'effet qui lance la requête.
-  const load = useCallback(
-    (key: string) => {
-      const request = ++lastRequest.current;
-      const current = () => request === lastRequest.current;
-      return fetchAgendaPage(JSON.parse(paramsKey) as AgendaSource, 0)
-        .then(
-          (res) => {
-            if (!current()) return;
-            shownParams.current = paramsKey;
-            setPage(res);
-            setEvents(res.content);
-            setError(null);
-            setMoreError(null);
-            onLoaded?.(res.content);
-          },
-          (e) => {
-            if (!current()) return;
-            setError(eventActionMessage(e, t));
-            if (shownParams.current !== paramsKey) {
-              setPage(null);
-              setEvents([]);
-            }
-          },
-        )
-        .finally(() => {
-          if (!current()) return;
-          setSettledKey(key);
-          setRetrying(false);
-        });
+  const fetchFirst = useCallback(
+    async ({ timeout }: { timeout: number }): Promise<FirstPage> => {
+      const source = JSON.parse(paramsKey) as AgendaSource;
+      if (source === 'mine') return getMyEvents(month, 0, PAGE_SIZE, { timeout });
+      const page = await listEvents({ ...source, page: 0, size: PAGE_SIZE }, { timeout });
+      if (userId) void touchCacheIndex(userId, EVENTS_LISTS_INDEX, listResource(source), EVENTS_LISTS_MAX);
+      return page;
     },
-    [paramsKey, t, onLoaded],
+    [paramsKey, month, userId],
   );
+  const first = useOfflineResource<FirstPage>(resource, fetchFirst, {
+    maxAgeMs: LIST_MAX_AGE_MS,
+    revalidateOnFocus: false,
+  });
+  const firstPage = pageOf(first.data);
+
+  // « Tirer pour rafraîchir », retour sur l'écran, envoi accepté : revalidation (le premier rendu a déjà la sienne).
+  const { refresh } = first;
+  const tick = useEventsSyncTick();
+  const reloadKey = `${refreshKey}#${tick}`;
+  const seenKey = useRef(reloadKey);
+  useEffect(() => {
+    if (seenKey.current === reloadKey) return;
+    seenKey.current = reloadKey;
+    void refresh();
+  }, [reloadKey, refresh]);
+
+  // Pages suivantes (EN LIGNE), rattachées à la 1re page qu'elles prolongent.
+  const firstStamp = `${resource}#${first.savedAt ?? ''}`;
+  const [more, setMore] = useState<{ stamp: string; page: Page<EventResponse>; events: EventResponse[] } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const extra = more && more.stamp === firstStamp ? more : null;
+  const page = extra?.page ?? firstPage;
+  const events = useMemo(() => {
+    const base = firstPage?.content ?? [];
+    if (!extra) return base;
+    const seen = new Set(base.map((e) => e.id));
+    return [...base, ...extra.events.filter((e) => !seen.has(e.id))];
+  }, [firstPage, extra]);
 
   useEffect(() => {
-    void load(requestKey);
-  }, [load, requestKey]);
-
-  const retry = () => {
-    setRetrying(true);
-    void load(requestKey);
-  };
+    if (firstPage) onLoaded?.(firstPage.content);
+  }, [firstPage, onLoaded]);
 
   const loadMore = async () => {
     if (!page || page.last || loadingMore) return;
-    const request = lastRequest.current;
+    const stamp = firstStamp;
     setLoadingMore(true);
     try {
-      const res = await fetchAgendaPage(params, page.number + 1);
-      if (request !== lastRequest.current) return;
-      setPage(res);
-      // Dédoublonnage par id : un évènement programmé entre deux pages décale le découpage.
-      setEvents((prev) => {
-        const seen = new Set(prev.map((e) => e.id));
-        return [...prev, ...res.content.filter((e) => !seen.has(e.id))];
-      });
+      const res = await fetchAgendaPage(JSON.parse(paramsKey) as AgendaSource, page.number + 1, month);
+      setMore((prev) => ({
+        stamp,
+        page: res,
+        events: [...(prev && prev.stamp === stamp ? prev.events : []), ...res.content],
+      }));
       setMoreError(null);
       onLoaded?.(res.content);
     } catch (e) {
-      if (request === lastRequest.current) setMoreError(eventActionMessage(e, t));
+      setMoreError(eventActionMessage(e, t));
     } finally {
       setLoadingMore(false);
     }
   };
+
+  const error = first.error ? eventActionMessage(first.error, t) : null;
 
   return (
     <View style={styles.block}>
@@ -258,13 +293,22 @@ export function AgendaBlock({
         </>
       )}
 
-      {loading && !page ? (
+      {first.loading && !firstPage ? (
         <ActivityIndicator color={colors.moss} style={{ marginTop: 14 }} />
-      ) : error && !page ? (
-        <ErrorBanner message={error} onRetry={retry} />
+      ) : !firstPage ? (
+        error ? (
+          <ErrorBanner message={error} onRetry={() => void first.refresh()} />
+        ) : (
+          // Hors ligne, jamais chargée sur ce téléphone.
+          <Card variant="paper2" style={[styles.empty, { marginTop: 10 }]}>
+            <Ionicons name="cloud-offline-outline" size={20} color={colors.ink3} />
+            <Text style={styles.emptyText}>{t('offline.onlineOnly')}</Text>
+          </Card>
+        )
       ) : (
-        <View style={{ opacity: loading ? 0.6 : 1, gap: 8, marginTop: 10 }}>
-          {!!error && <ErrorBanner message={error} onRetry={retry} />}
+        <View style={{ opacity: first.refreshing ? 0.6 : 1, gap: 8, marginTop: 10 }}>
+          {!!error && network.online && <ErrorBanner message={error} onRetry={() => void first.refresh()} />}
+          <EventSavedAt savedAt={first.savedAt} />
           {events.length === 0 ? (
             <Card variant="paper2" style={styles.empty}>
               <Ionicons name="calendar-clear-outline" size={20} color={colors.ink3} />
@@ -276,16 +320,18 @@ export function AgendaBlock({
                 key={e.id}
                 event={e}
                 mine={!!meId && e.createdById === meId}
+                pendingOp={pendingOps.get(e.id) ?? null}
                 onPress={() => router.push(`/events/${e.id}`)}
               />
             ))
           )}
           {!!page && !page.last && (
             <Button
-              label={t('events.mine.loadMore')}
+              label={network.online ? t('events.mine.loadMore') : t('offline.onlineOnly')}
               variant="ghost"
               onPress={loadMore}
               loading={loadingMore}
+              disabled={!network.online}
               fullWidth
               height={46}
             />

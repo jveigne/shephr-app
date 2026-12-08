@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 import type { Language } from '@/services/authApi';
 
@@ -100,6 +101,17 @@ export interface MeetingRequest {
   notes?: string | null;
   /** D-JRN-09 (JP 30/11) : sujets de prière, CONFIDENTIELS (≤ 5 000) ; `""` vide, absent au PATCH = inchangé. */
   prayerTopics?: string | null;
+  /**
+   * D-HL-21 (JP 07/12, contrat 07_12_2026/04 §6.2) : POST = identifiant de CRÉATION (rejeu → 200 avec l'existant) ;
+   * PATCH = identifiant d'OPÉRATION (même valeur que la dernière écriture → 200 sans rien réécrire). Absent (web,
+   * anciens builds) : comportement inchangé.
+   */
+  clientId?: string;
+  /**
+   * D-HL-21 (JP 07/12) : PATCH seulement — date de dernière modification connue du téléphone (`updatedAt ?? createdAt`) ;
+   * différente de celle du serveur (à la milliseconde) → 422 `MEETING_CHANGED_SINCE`, rien n'est écrasé.
+   */
+  baseUpdatedAt?: string;
 }
 
 // ─── Personnes sans l'application (lot JRN, JP 30/11 — contrat 30_11_2026/03 §4) ───────────────
@@ -127,6 +139,8 @@ export interface AssemblyGuest {
 export interface AssemblyGuestRequest {
   displayName: string;
   kind: AssemblyGuestKind;
+  /** D-HL-21 / D-HL-22 (JP 07/12) : identifiant de création (rejeu → 200 avec la fiche existante). Absent : inchangé. */
+  clientId?: string;
 }
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.AssemblyGuestPatch — champ absent = inchangé. */
 export interface AssemblyGuestPatch {
@@ -242,6 +256,17 @@ export const ASSEMBLY_ERROR_CODES = [
   'TEACHING_MODULE_PERSONAL',
 ];
 
+/**
+ * D-HL-21 (JP 07/12, contrat 07_12_2026/04 §6.2 / §6.6) : refus 422 des écritures HORS LIGNE (idempotence, conflit) —
+ * traduits sous `offline.assembly.errors.*`, jamais sous `assemblyLife.errors.*`.
+ */
+export const ASSEMBLY_OFFLINE_ERROR_CODES = [
+  'MEETING_CHANGED_SINCE',
+  'MEETING_DELETED',
+  'MEETING_CLIENT_ID_CONFLICT',
+  'GUEST_CLIENT_ID_CONFLICT',
+];
+
 /** Traduit un refus 422 Vie d'assemblée (code dans `response.data.error`), sinon message serveur. */
 export function assemblyErrorMessage(e: any, t: (k: string) => string, fallback: string): string {
   const code = e?.response?.data?.error;
@@ -251,40 +276,61 @@ export function assemblyErrorMessage(e: any, t: (k: string) => string, fallback:
 
 const BASE = '/api/church/assembly';
 
-export async function listAssemblyUnits(): Promise<AssemblyUnit[]> {
-  const { data } = await apiClient.get<AssemblyUnit[]>(`${BASE}/units`);
+/**
+ * D-HL-11 / RG-HL-45 (JP 07/12, lot OFF-3) : configuration facultative d'un appel de la Vie d'assemblée — délai court
+ * d'une revalidation (`useOfflineResource`) ou jeton ÉPINGLÉ d'un envoi de file / d'une tâche de téléchargement
+ * (`lotKit.pinned`). Absent : comportement inchangé.
+ */
+export type AssemblyCallConfig = Pick<AxiosRequestConfig, 'headers' | 'timeout'>;
+
+export async function listAssemblyUnits(cfg?: AssemblyCallConfig): Promise<AssemblyUnit[]> {
+  const { data } = await apiClient.get<AssemblyUnit[]>(`${BASE}/units`, cfg);
   return data;
 }
 
-export async function getRoster(unitId: string): Promise<RosterEntry[]> {
-  const { data } = await apiClient.get<RosterEntry[]>(`${BASE}/units/${unitId}/roster`);
+export async function getRoster(unitId: string, cfg?: AssemblyCallConfig): Promise<RosterEntry[]> {
+  const { data } = await apiClient.get<RosterEntry[]>(`${BASE}/units/${unitId}/roster`, cfg);
   return data;
 }
 
-export async function listTeachingModules(): Promise<TeachingModule[]> {
-  const { data } = await apiClient.get<TeachingModule[]>(`${BASE}/teaching-modules`);
+export async function listTeachingModules(cfg?: AssemblyCallConfig): Promise<TeachingModule[]> {
+  const { data } = await apiClient.get<TeachingModule[]>(`${BASE}/teaching-modules`, cfg);
   return data;
 }
 
-export async function listMeetings(unitId: string, year?: number): Promise<MeetingSummary[]> {
+export async function listMeetings(unitId: string, year?: number, cfg?: AssemblyCallConfig): Promise<MeetingSummary[]> {
   const { data } = await apiClient.get<MeetingSummary[]>(`${BASE}/units/${unitId}/meetings`, {
+    ...cfg,
     params: year != null ? { year } : undefined,
   });
   return data;
 }
 
-export async function createMeeting(unitId: string, payload: MeetingRequest): Promise<MeetingDetail> {
-  const { data } = await apiClient.post<MeetingDetail>(`${BASE}/units/${unitId}/meetings`, payload);
+export async function createMeeting(unitId: string, payload: MeetingRequest, cfg?: AssemblyCallConfig): Promise<MeetingDetail> {
+  const { data } = await apiClient.post<MeetingDetail>(`${BASE}/units/${unitId}/meetings`, payload, cfg);
   return toMeetingDetail(data);
 }
 
-export async function getMeeting(id: string): Promise<MeetingDetail> {
-  const { data } = await apiClient.get<MeetingDetail>(`${BASE}/meetings/${id}`);
+/**
+ * D-HL-21 (JP 07/12, contrat 07_12_2026/04 §6.6) : création AVEC `clientId` — `created` = 201 ; 200 = REJEU (la réunion
+ * existait déjà pour ce `clientId` : l'état envoyé n'a peut-être pas été appliqué, la file enchaîne un PATCH).
+ */
+export async function createMeetingIdempotent(
+  unitId: string,
+  payload: MeetingRequest & { clientId: string },
+  cfg?: AssemblyCallConfig,
+): Promise<{ detail: MeetingDetail; created: boolean }> {
+  const res = await apiClient.post<MeetingDetail>(`${BASE}/units/${unitId}/meetings`, payload, cfg);
+  return { detail: toMeetingDetail(res.data), created: res.status !== 200 };
+}
+
+export async function getMeeting(id: string, cfg?: AssemblyCallConfig): Promise<MeetingDetail> {
+  const { data } = await apiClient.get<MeetingDetail>(`${BASE}/meetings/${id}`, cfg);
   return toMeetingDetail(data);
 }
 
-export async function updateMeeting(id: string, payload: MeetingRequest): Promise<MeetingDetail> {
-  const { data } = await apiClient.patch<MeetingDetail>(`${BASE}/meetings/${id}`, payload);
+export async function updateMeeting(id: string, payload: MeetingRequest, cfg?: AssemblyCallConfig): Promise<MeetingDetail> {
+  const { data } = await apiClient.patch<MeetingDetail>(`${BASE}/meetings/${id}`, payload, cfg);
   return toMeetingDetail(data);
 }
 
@@ -301,16 +347,25 @@ function toMeetingDetail(d: MeetingDetail): MeetingDetail {
 }
 
 /** D-JRN-01 (JP 30/11) : même lecture que le roster ; `includeArchived` pour l'écran de gestion. */
-export async function listAssemblyGuests(unitId: string, includeArchived = false): Promise<AssemblyGuest[]> {
+export async function listAssemblyGuests(
+  unitId: string,
+  includeArchived = false,
+  cfg?: AssemblyCallConfig,
+): Promise<AssemblyGuest[]> {
   const { data } = await apiClient.get<AssemblyGuest[]>(`${BASE}/units/${unitId}/guests`, {
+    ...cfg,
     params: { includeArchived },
   });
   return data ?? [];
 }
 
 /** D-JRN-02 / 03 (JP 30/11) : droit = écrire un CR de l'assemblée (canWrite). 201. */
-export async function createAssemblyGuest(unitId: string, body: AssemblyGuestRequest): Promise<AssemblyGuest> {
-  const { data } = await apiClient.post<AssemblyGuest>(`${BASE}/units/${unitId}/guests`, body);
+export async function createAssemblyGuest(
+  unitId: string,
+  body: AssemblyGuestRequest,
+  cfg?: AssemblyCallConfig,
+): Promise<AssemblyGuest> {
+  const { data } = await apiClient.post<AssemblyGuest>(`${BASE}/units/${unitId}/guests`, body, cfg);
   return data;
 }
 
@@ -325,12 +380,12 @@ export async function deleteAssemblyGuest(guestId: string): Promise<void> {
   await apiClient.delete(`${BASE}/guests/${guestId}`);
 }
 
-export async function deleteMeeting(id: string): Promise<void> {
-  await apiClient.delete(`${BASE}/meetings/${id}`);
+export async function deleteMeeting(id: string, cfg?: AssemblyCallConfig): Promise<void> {
+  await apiClient.delete(`${BASE}/meetings/${id}`, cfg);
 }
 
-export async function getUnitProgress(unitId: string): Promise<UnitProgress> {
-  const { data } = await apiClient.get<UnitProgress>(`${BASE}/units/${unitId}/progress`);
+export async function getUnitProgress(unitId: string, cfg?: AssemblyCallConfig): Promise<UnitProgress> {
+  const { data } = await apiClient.get<UnitProgress>(`${BASE}/units/${unitId}/progress`, cfg);
   return data;
 }
 
@@ -345,18 +400,19 @@ export interface MyProgress {
 }
 
 /** D-ASM-17 : réunions où je suis coché présent, toutes assemblées, plus récentes d'abord. */
-export async function getMyMeetings(): Promise<MeetingSummary[]> {
-  const { data } = await apiClient.get<MeetingSummary[]>(`${BASE}/me/meetings`);
+export async function getMyMeetings(cfg?: AssemblyCallConfig): Promise<MeetingSummary[]> {
+  const { data } = await apiClient.get<MeetingSummary[]>(`${BASE}/me/meetings`, cfg);
   return data;
 }
 
-export async function getMyProgress(): Promise<MyProgress> {
-  const { data } = await apiClient.get<MyProgress>(`${BASE}/me/progress`);
+export async function getMyProgress(cfg?: AssemblyCallConfig): Promise<MyProgress> {
+  const { data } = await apiClient.get<MyProgress>(`${BASE}/me/progress`, cfg);
   return data;
 }
 
-export async function getProgressOverview(moduleId?: string): Promise<UnitProgress[]> {
+export async function getProgressOverview(moduleId?: string, cfg?: AssemblyCallConfig): Promise<UnitProgress[]> {
   const { data } = await apiClient.get<UnitProgress[]>(`${BASE}/progress`, {
+    ...cfg,
     params: moduleId ? { moduleId } : undefined,
   });
   return data;
@@ -388,8 +444,9 @@ export interface UnitMeetingStats {
 }
 
 /** D-ASM-18 — `from`/`to` 'yyyy-MM-dd' inclus, au plus 366 jours (400 sinon). */
-export async function getAssemblyStats(from: string, to: string): Promise<UnitMeetingStats[]> {
-  const { data } = await apiClient.get<UnitMeetingStats[]>(`${BASE}/stats`, { params: { from, to } });
+export async function getAssemblyStats(from: string, to: string, config?: AxiosRequestConfig): Promise<UnitMeetingStats[]> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+  const { data } = await apiClient.get<UnitMeetingStats[]>(`${BASE}/stats`, { ...config, params: { from, to } });
   return data;
 }
 
@@ -437,11 +494,13 @@ export async function listMeetingsInRange(
   unitIds: string[],
   from: string,
   to: string,
+  config?: AxiosRequestConfig,
 ): Promise<MeetingSummaryLite[]> {
   const out: MeetingSummaryLite[] = [];
   for (let i = 0; i < unitIds.length; i += MEETINGS_RANGE_CHUNK) {
     const chunk = unitIds.slice(i, i + MEETINGS_RANGE_CHUNK);
     const { data } = await apiClient.get<any[]>(`${BASE}/meetings`, {
+      ...config,
       params: { from, to, unitIds: chunk.join(',') },
     });
     for (const m of data ?? []) out.push(toMeetingLite(m));
@@ -492,14 +551,20 @@ export interface AssemblyLocality {
 }
 
 /** Villes visibles du compte pour le journal de ville (D-ABO-21) ; vide pour un membre ou un dirigeant d'unité. */
-export async function listAssemblyLocalities(): Promise<AssemblyLocality[]> {
-  const { data } = await apiClient.get<AssemblyLocality[]>(`${BASE}/localities`);
+export async function listAssemblyLocalities(config?: AxiosRequestConfig): Promise<AssemblyLocality[]> {
+  const { data } = await apiClient.get<AssemblyLocality[]>(`${BASE}/localities`, config);
   return data ?? [];
 }
 
 /** Une ligne par assemblée de la ville (compteurs bornés à [from, to], ≤ 366 jours) — `JOURNAL`. */
-export async function getLocalityMeetingStats(localityId: string, from: string, to: string): Promise<UnitMeetingStats[]> {
+export async function getLocalityMeetingStats(
+  localityId: string,
+  from: string,
+  to: string,
+  config?: AxiosRequestConfig,
+): Promise<UnitMeetingStats[]> {
   const { data } = await apiClient.get<UnitMeetingStats[]>(`${BASE}/locality/${localityId}/stats`, {
+    ...config,
     params: { from, to },
   });
   return data ?? [];
@@ -566,6 +631,15 @@ export interface StudySessionSummary {
    * = false (serveur antérieur au lot HIS) — lire `historical ?? false`.
    */
   historical?: boolean;
+  /**
+   * D-HL-06 (JP 07/12, contrat 07_12_2026/02 §5.9) : jour de réunion (`YYYY-MM-DD`, clé de fusion hors ligne). Facultatif :
+   * absent d'un serveur antérieur au lot OFF-1 (le téléphone le déduit alors de `openedAt`).
+   */
+  meetingDate?: string | null;
+  /** D-HL-07 (JP 07/12) : séance née d'une synchronisation hors ligne. Absent = false. */
+  offline?: boolean;
+  /** D-HL-07 (JP 07/12) : faux pour une séance « à confirmer » (déclarée par des membres seuls). Absent = true. */
+  confirmed?: boolean;
 }
 
 /**
@@ -785,6 +859,10 @@ export interface StudySessionRequest {
    * non encore couverte dans l'assemblée (ou le début si la leçon est entièrement couverte).
    */
   startQuestionNumber?: string | null;
+  /** D-HL-06 (JP 07/12) : jour de réunion du téléphone (`meetingDay`) ; absent = calculé par le serveur. */
+  meetingDate?: string;
+  /** D-HL-10 / cas L21 (JP 07/12) : rejeu idempotent — même `clientId` que l'élément PILOT de repli. */
+  clientId?: string;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.StudyCorrectionRequest — corps facultatif. */
@@ -1032,7 +1110,19 @@ export const STUDY_ERROR_CODES = [
   'UNAUTHORIZED_ACCESS',
   'RESOURCE_NOT_FOUND',
   'MODULE_ACCESS_DENIED',
+  // D-HL-01..14 (JP 07/12, contrat 07_12_2026/02 §5.10) : synchronisation hors ligne
+  'STUDY_OFFLINE_INVALID_ITEM',
+  'STUDY_OFFLINE_DATE_INVALID',
+  'STUDY_OFFLINE_SESSION_DELETED',
+  'STUDY_OFFLINE_SESSION_MISMATCH',
+  'STUDY_OFFLINE_DEFERRED',
+  'STUDY_OFFLINE_NOT_PENDING',
 ];
+
+/** D-HL (JP 07/12) — délai facultatif d'un appel (RG-HL-30 : lecture 8 s, pilotage en ligne 8 s avant repli). */
+export interface StudyCallOptions {
+  timeout?: number;
+}
 
 /** Code machine d'une erreur axios (`response.data.error`, contrat §7), null sans réponse. */
 export function studyErrorCode(e: any): string | null {
@@ -1060,9 +1150,10 @@ export async function getStudyMe(): Promise<StudyMeResponse> {
 }
 
 /** §4.2 — unités actives ; avec `unitId`, état pour l'assemblée (verrou D-ETU-19, leçons faites). */
-export async function getStudyCatalog(unitId?: string): Promise<StudyUnitForAssembly[]> {
+export async function getStudyCatalog(unitId?: string, opts?: StudyCallOptions): Promise<StudyUnitForAssembly[]> {
   const { data } = await apiClient.get<StudyUnitForAssembly[]>(`${STUDY}/catalog`, {
     params: unitId ? { unitId } : undefined,
+    ...(opts?.timeout ? { timeout: opts.timeout } : {}),
   });
   return data ?? [];
 }
@@ -1075,10 +1166,19 @@ export async function openStudySession(
   unitId: string,
   chapterId: string,
   startQuestionNumber?: string | null,
+  // D-HL-06 / D-HL-10 (JP 07/12, contrat 07_12_2026/02 §7.5.2) : jour de réunion du téléphone, `clientId` du repli
+  // sur la file (cas L21 : le rejeu renvoie la même séance), délai court avant ce repli.
+  opts?: { meetingDate?: string; clientId?: string; timeout?: number },
 ): Promise<StudySessionDetail> {
   const body: StudySessionRequest = { unitId, chapterId };
   if (startQuestionNumber) body.startQuestionNumber = startQuestionNumber;
-  const { data } = await apiClient.post<StudySessionDetail>(`${STUDY}/sessions`, body);
+  if (opts?.meetingDate) body.meetingDate = opts.meetingDate;
+  if (opts?.clientId) body.clientId = opts.clientId;
+  const { data } = await apiClient.post<StudySessionDetail>(
+    `${STUDY}/sessions`,
+    body,
+    opts?.timeout ? { timeout: opts.timeout } : undefined,
+  );
   return data;
 }
 
@@ -1086,9 +1186,17 @@ export async function openStudySession(
  * §4.3 — Passer à la correction (REPONSES_OUVERTES → CORRECTION). D-ETU-40 (JP 23/10) :
  * `lastQuestionNumber` = « on s'arrête à la question N » ; absent = la dernière de la leçon (corps omis).
  */
-export async function startStudyCorrection(id: string, lastQuestionNumber?: string | null): Promise<StudySessionDetail> {
+export async function startStudyCorrection(
+  id: string,
+  lastQuestionNumber?: string | null,
+  opts?: StudyCallOptions,
+): Promise<StudySessionDetail> {
   const body: StudyCorrectionRequest | undefined = lastQuestionNumber ? { lastQuestionNumber } : undefined;
-  const { data } = await apiClient.post<StudySessionDetail>(`${STUDY}/sessions/${id}/correction`, body);
+  const { data } = await apiClient.post<StudySessionDetail>(
+    `${STUDY}/sessions/${id}/correction`,
+    body,
+    opts?.timeout ? { timeout: opts.timeout } : undefined,
+  );
   return data;
 }
 
@@ -1102,9 +1210,31 @@ export async function submitStudyCatchUp(id: string): Promise<void> {
 }
 
 /** §4.3 — Terminer (REPONSES_OUVERTES | CORRECTION → TERMINEE). */
-export async function finishStudySession(id: string): Promise<StudySessionDetail> {
-  const { data } = await apiClient.post<StudySessionDetail>(`${STUDY}/sessions/${id}/finish`);
+export async function finishStudySession(id: string, opts?: StudyCallOptions): Promise<StudySessionDetail> {
+  const { data } = await apiClient.post<StudySessionDetail>(
+    `${STUDY}/sessions/${id}/finish`,
+    undefined,
+    opts?.timeout ? { timeout: opts.timeout } : undefined,
+  );
   return data;
+}
+
+/**
+ * D-HL-07 / RG-HL-13 (JP 07/12, contrat 07_12_2026/02 §5.7.1) — confirmer une séance « à confirmer » (déclarée hors
+ * ligne par des membres seuls) : pilote seulement ; 422 STUDY_OFFLINE_NOT_PENDING si elle ne l'est plus. En ligne
+ * seulement (§7.10).
+ */
+export async function confirmOfflineStudySession(
+  id: string,
+  body?: { firstQuestionNumber?: string; lastQuestionNumber?: string },
+): Promise<StudySessionDetail> {
+  const { data } = await apiClient.post<StudySessionDetail>(`${STUDY}/sessions/${id}/confirm`, body ?? {});
+  return data;
+}
+
+/** D-HL-07 (JP 07/12, §5.7.2) — supprimer une séance « à confirmer » et les copies des membres (pilote, en ligne). */
+export async function deleteOfflineStudySession(id: string): Promise<void> {
+  await apiClient.delete(`${STUDY}/sessions/${id}/offline`);
 }
 
 /** §4.3 / D-ETU-22 — Annuler (REPONSES_OUVERTES seulement) : séance, copies et réponses supprimées. */
@@ -1113,8 +1243,11 @@ export async function cancelStudySession(id: string): Promise<void> {
 }
 
 /** §4.4 — détail (lecteur). */
-export async function getStudySession(id: string): Promise<StudySessionDetail> {
-  const { data } = await apiClient.get<StudySessionDetail>(`${STUDY}/sessions/${id}`);
+export async function getStudySession(id: string, opts?: StudyCallOptions): Promise<StudySessionDetail> {
+  const { data } = await apiClient.get<StudySessionDetail>(
+    `${STUDY}/sessions/${id}`,
+    opts?.timeout ? { timeout: opts.timeout } : undefined,
+  );
   return data;
 }
 
@@ -1139,8 +1272,10 @@ export async function reviewMyStudyAnswer(
 }
 
 /** §4.6 — résultats d'une séance (lecteur). */
-export async function getStudyResults(id: string): Promise<StudySessionResults> {
-  const { data } = await apiClient.get<StudySessionResults>(`${STUDY}/sessions/${id}/results`);
+export async function getStudyResults(id: string, opts?: StudyCallOptions): Promise<StudySessionResults> {
+  const { data } = await apiClient.get<StudySessionResults>(`${STUDY}/sessions/${id}/results`, {
+    ...(opts?.timeout ? { timeout: opts.timeout } : {}),
+  });
   return data;
 }
 
@@ -1195,30 +1330,39 @@ export async function listStudySessions(unitId: string, year?: number): Promise<
 }
 
 /** §4.8 — avancement d'une assemblée, par membre. */
-export async function getStudyUnitProgress(unitId: string, moduleId?: string): Promise<StudyUnitProgress> {
+export async function getStudyUnitProgress(
+  unitId: string,
+  moduleId?: string,
+  opts?: StudyCallOptions,
+): Promise<StudyUnitProgress> {
   const { data } = await apiClient.get<StudyUnitProgress>(`${STUDY}/units/${unitId}/progress`, {
     params: moduleId ? { moduleId } : undefined,
+    ...(opts?.timeout ? { timeout: opts.timeout } : {}),
   });
   return data;
 }
 
 /** §4.8 / D-ETU-08 — vue d'ensemble des assemblées visibles (niveaux au-dessus). */
-export async function getStudyProgressOverview(moduleId?: string): Promise<StudyAssemblyOverview[]> {
+export async function getStudyProgressOverview(
+  moduleId?: string,
+  opts?: StudyCallOptions,
+): Promise<StudyAssemblyOverview[]> {
   const { data } = await apiClient.get<StudyAssemblyOverview[]>(`${STUDY}/progress`, {
     params: moduleId ? { moduleId } : undefined,
+    ...(opts?.timeout ? { timeout: opts.timeout } : {}),
   });
   return data ?? [];
 }
 
 /** §4.8 / D-ETU-10 — Ma progression. */
-export async function getMyStudyProgress(): Promise<StudyPersonProgress> {
-  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/me/progress`);
+export async function getMyStudyProgress(opts?: StudyCallOptions): Promise<StudyPersonProgress> {
+  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/me/progress`, { ...(opts?.timeout ? { timeout: opts.timeout } : {}) });
   return data;
 }
 
 /** §4.8 — progression d'un membre (dirigeant ou lecteur de son assemblée courante). */
-export async function getMemberStudyProgress(userId: string): Promise<StudyPersonProgress> {
-  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/members/${userId}/progress`);
+export async function getMemberStudyProgress(userId: string, opts?: StudyCallOptions): Promise<StudyPersonProgress> {
+  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/members/${userId}/progress`, { ...(opts?.timeout ? { timeout: opts.timeout } : {}) });
   return data;
 }
 
@@ -1252,8 +1396,10 @@ export async function recordStudyHistory(unitId: string, body: StudyHistoryReque
 }
 
 /** D-HIS-04 (JP 30/11) — `GET /units/{unitId}/history/people` : comptes répondants + personnes sans l'application. */
-export async function getStudyHistoryPeople(unitId: string): Promise<StudyHistoryPeople> {
-  const { data } = await apiClient.get<StudyHistoryPeople>(`${STUDY}/units/${unitId}/history/people`);
+export async function getStudyHistoryPeople(unitId: string, opts?: StudyCallOptions): Promise<StudyHistoryPeople> {
+  const { data } = await apiClient.get<StudyHistoryPeople>(`${STUDY}/units/${unitId}/history/people`, {
+    ...(opts?.timeout ? { timeout: opts.timeout } : {}),
+  });
   return { members: data?.members ?? [], guests: data?.guests ?? [] };
 }
 
@@ -1263,8 +1409,8 @@ export async function deleteHistoricalStudySession(sessionId: string): Promise<v
 }
 
 /** D-HIS-10 (JP 30/11) — `GET /guests/{guestId}/progress` : dirigeants de l'assemblée seulement. */
-export async function getGuestStudyProgress(guestId: string): Promise<StudyPersonProgress> {
-  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/guests/${guestId}/progress`);
+export async function getGuestStudyProgress(guestId: string, opts?: StudyCallOptions): Promise<StudyPersonProgress> {
+  const { data } = await apiClient.get<StudyPersonProgress>(`${STUDY}/guests/${guestId}/progress`, { ...(opts?.timeout ? { timeout: opts.timeout } : {}) });
   return data;
 }
 
@@ -1394,14 +1540,19 @@ export interface StudyLocalityStats {
  * §7.2 — villes dont l'appelant est lecteur (D-ABO-21). `[]` pour un membre ou un dirigeant d'unité :
  * c'est le signal qui masque l'entrée « Suivi de la ville » (RG-ABO-22).
  */
-export async function listStudyLocalities(): Promise<StudyLocalitySummary[]> {
-  const { data } = await apiClient.get<StudyLocalitySummary[]>(`${STUDY}/localities`);
+export async function listStudyLocalities(config?: AxiosRequestConfig): Promise<StudyLocalitySummary[]> {
+  const { data } = await apiClient.get<StudyLocalitySummary[]>(`${STUDY}/localities`, config);
   return data ?? [];
 }
 
 /** §7.4 — avancement des assemblées de la ville, par unité × leçon. */
-export async function getStudyLocalityOverview(localityId: string, moduleId?: string): Promise<StudyLocalityOverview> {
+export async function getStudyLocalityOverview(
+  localityId: string,
+  moduleId?: string,
+  config?: AxiosRequestConfig,
+): Promise<StudyLocalityOverview> {
   const { data } = await apiClient.get<StudyLocalityOverview>(`${STUDY}/locality/${localityId}/overview`, {
+    ...config,
     params: moduleId ? { moduleId } : undefined,
   });
   return { ...data, modules: data?.modules ?? [], assemblies: data?.assemblies ?? [] };
@@ -1411,12 +1562,14 @@ export async function getStudyLocalityOverview(localityId: string, moduleId?: st
 export async function listStudyLocalityMembers(
   localityId: string,
   params?: { status?: StudyMemberStatus; moduleId?: string; unitId?: string },
+  config?: AxiosRequestConfig,
 ): Promise<StudyLocalityMember[]> {
   const query: Record<string, string> = {};
   if (params?.status) query.status = params.status;
   if (params?.moduleId) query.moduleId = params.moduleId;
   if (params?.unitId) query.unitId = params.unitId;
   const { data } = await apiClient.get<StudyLocalityMember[]>(`${STUDY}/locality/${localityId}/members`, {
+    ...config,
     params: query,
   });
   return data ?? [];
@@ -1426,12 +1579,14 @@ export async function listStudyLocalityMembers(
 export async function getStudyLocalityStats(
   localityId: string,
   params?: { from?: string; to?: string; moduleId?: string },
+  config?: AxiosRequestConfig,
 ): Promise<StudyLocalityStats> {
   const query: Record<string, string> = {};
   if (params?.from) query.from = params.from;
   if (params?.to) query.to = params.to;
   if (params?.moduleId) query.moduleId = params.moduleId;
   const { data } = await apiClient.get<StudyLocalityStats>(`${STUDY}/locality/${localityId}/stats`, {
+    ...config,
     params: query,
   });
   return { ...data, months: data?.months ?? [] };
@@ -1504,8 +1659,9 @@ export interface StudyHierarchyStats {
 }
 
 /** `GET /study/hierarchy/overview[?moduleId]` — avancement des assemblées de ma chaîne. */
-export async function getStudyHierarchyOverview(moduleId?: string): Promise<StudyHierarchyOverview> {
+export async function getStudyHierarchyOverview(moduleId?: string, config?: AxiosRequestConfig): Promise<StudyHierarchyOverview> {
   const { data } = await apiClient.get<StudyHierarchyOverview>(`${STUDY}/hierarchy/overview`, {
+    ...config,
     params: moduleId ? { moduleId } : undefined,
   });
   return {
@@ -1519,8 +1675,12 @@ export async function getStudyHierarchyOverview(moduleId?: string): Promise<Stud
 }
 
 /** `GET /study/hierarchy/stats?from&to` — séances TERMINEE de la période (Europe/Paris, ≤ 731 j). */
-export async function getStudyHierarchyStats(from: string, to: string): Promise<StudyHierarchyStats> {
-  const { data } = await apiClient.get<StudyHierarchyStats>(`${STUDY}/hierarchy/stats`, { params: { from, to } });
+export async function getStudyHierarchyStats(
+  from: string,
+  to: string,
+  config?: AxiosRequestConfig,
+): Promise<StudyHierarchyStats> {
+  const { data } = await apiClient.get<StudyHierarchyStats>(`${STUDY}/hierarchy/stats`, { ...config, params: { from, to } });
   return { ...data, monthly: data?.monthly ?? [] };
 }
 
@@ -1755,14 +1915,14 @@ export async function getTeachingLeaderSummary(id: string): Promise<TeachingLead
 }
 
 /** `GET /courses/{id}/hierarchy` — Caleb ; sans droit, 403 `MODULE_ACCESS_DENIED` / HIERARCHIE_SUIVI → verrou. */
-export async function getTeachingHierarchy(id: string): Promise<TeachingHierarchyProgress> {
-  const { data } = await apiClient.get<TeachingHierarchyProgress>(`${TEACHING}/courses/${id}/hierarchy`);
+export async function getTeachingHierarchy(id: string, config?: AxiosRequestConfig): Promise<TeachingHierarchyProgress> {
+  const { data } = await apiClient.get<TeachingHierarchyProgress>(`${TEACHING}/courses/${id}/hierarchy`, config);
   return { ...data, units: (data?.units ?? []).map((u) => ({ ...u, members: u.members ?? [] })) };
 }
 
 /** `GET /localities` — Néhémie : villes dont le compte est lecteur. `[]` masque l'entrée, jamais de 403. */
-export async function listTeachingLocalities(): Promise<AssemblyLocality[]> {
-  const { data } = await apiClient.get<AssemblyLocality[]>(`${TEACHING}/localities`);
+export async function listTeachingLocalities(config?: AxiosRequestConfig): Promise<AssemblyLocality[]> {
+  const { data } = await apiClient.get<AssemblyLocality[]>(`${TEACHING}/localities`, config);
   return data ?? [];
 }
 

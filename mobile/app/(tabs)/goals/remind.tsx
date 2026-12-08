@@ -12,6 +12,7 @@ import ErrorBanner from '@/components/ErrorBanner';
 import { colors, fonts, radii } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { confirmDialog, notify } from '@/utils/dialogs';
+import { useNetworkStatus } from '@/services/offline/network';
 import {
   fetchReminderScopes,
   sendBulkReminder,
@@ -40,6 +41,8 @@ import {
  */
 export default function RemindScreen() {
   const { t } = useLanguage();
+  // D-HL-24 / RG-HL-47 (JP 07/12, cas G8) : relance groupée EN LIGNE seulement — grisée hors ligne.
+  const { online } = useNetworkStatus();
   const [options, setOptions] = useState<ReminderScopeOption[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -274,7 +277,7 @@ export default function RemindScreen() {
                 label={t('goals.remind.sendCta')}
                 onPress={send}
                 loading={sending}
-                disabled={current.pending === 0}
+                disabled={current.pending === 0 || !online}
                 fullWidth
                 height={58}
                 style={{ marginTop: 18 }}
@@ -283,6 +286,7 @@ export default function RemindScreen() {
             </>
           )}
 
+          {!online && <Text style={styles.footnote}>{t('offline.onlineOnly')}</Text>}
           <Text style={styles.footnote}>{t('goals.remind.antispamHint')}</Text>
         </>
       )}

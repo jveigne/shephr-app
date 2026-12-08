@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 
 // Lectures scopées de la structure org (Lot 3.2 backend) — utilisées pour libeller
@@ -23,17 +24,18 @@ export interface LocalitySummary {
   name: string;
 }
 
-export async function listZones(): Promise<ZoneSummary[]> {
-  const { data } = await apiClient.get<ZoneSummary[]>('/api/church/admin/zones');
+export async function listZones(config?: AxiosRequestConfig): Promise<ZoneSummary[]> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+  const { data } = await apiClient.get<ZoneSummary[]>('/api/church/admin/zones', config);
   return data;
 }
 
-export async function listLocalities(): Promise<LocalitySummary[]> {
-  const { data } = await apiClient.get<LocalitySummary[]>('/api/church/admin/localities');
+export async function listLocalities(config?: AxiosRequestConfig): Promise<LocalitySummary[]> {
+  const { data } = await apiClient.get<LocalitySummary[]>('/api/church/admin/localities', config);
   return data;
 }
 
-export async function listCountries(): Promise<CountrySummary[]> {
-  const { data } = await apiClient.get<CountrySummary[]>('/api/church/admin/countries');
+export async function listCountries(config?: AxiosRequestConfig): Promise<CountrySummary[]> {
+  const { data } = await apiClient.get<CountrySummary[]>('/api/church/admin/countries', config);
   return data;
 }

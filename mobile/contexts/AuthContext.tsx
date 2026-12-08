@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from 'react';
 import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import {
@@ -26,8 +26,8 @@ import {
   readCachedSession,
 } from '@/services/sessionCache';
 import { resetDonationCategoriesCache } from '@/hooks/useDonationCategories';
-import { claimEventCatalog } from '@/hooks/useEventCatalog';
-import { claimEventQueue, isOnline, releaseEventQueue } from '@/services/eventQueue';
+import { isOnline } from '@/services/eventQueue';
+import { claimOffline, notifyLogin, purgeOfflineOnLogout, releaseOffline } from '@/services/offline/session';
 import {
   confirmFederatedLink as confirmFederatedLinkRequest,
   isLinkConfirmation,
@@ -148,6 +148,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [modulesEpoch, setModulesEpoch] = useState(0);
 
   const userId = state.me?.id ?? null;
+  // D-HL-12 (JP 07/12) : compte à purger à la déconnexion, lu sans faire dépendre `logout` de `me`.
+  const userIdRef = useRef<string | null>(userId);
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
 
   const refreshMe = useCallback(async () => {
     const token = await getAuthToken();
@@ -223,8 +228,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const sessionToken = state.token;
   useEffect(() => {
     if (!userId || !sessionToken) return;
-    void claimEventQueue(userId, sessionToken);
-    void claimEventCatalog(userId);
+    // D-HL-11 (JP 07/12, lot OFF-0) : stockage hors ligne, file d'écritures et orchestrateur du MÊME compte — un autre
+    // compte trouve tout purgé, le même retrouve ses écritures en attente (RG-HL-31).
+    void claimOffline(userId, sessionToken);
   }, [userId, sessionToken]);
 
   useEffect(() => {
@@ -269,7 +275,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * `PushBridge`, modules, file hors-ligne) réagit au jeton posé ici.
    */
   const applySession = useCallback(async (res: AuthResponse): Promise<MeResponse | null> => {
-    releaseEventQueue();
+    // D-HL-11 (JP 07/12) : comme la file des actions, le socle hors ligne lâche l'ancienne identité AVANT le jeton.
+    releaseOffline();
     await Promise.all([setAuthToken(res.token), clearCachedSession()]);
     let me: MeResponse | null = null;
     let stale = false;
@@ -282,6 +289,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setMeStale(stale);
     setState({ ready: true, token: res.token, user: res.user, me });
+    // D-HL-11 / RG-HL-34 (JP 07/12) : la connexion force envois puis téléchargements (lancés à la prise de possession).
+    if (me) notifyLogin();
     return me;
   }, []);
 
@@ -337,8 +346,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    // Lot E6 — d'abord détacher la file : plus rien ne part sous l'identité qui s'en va.
-    releaseEventQueue();
+    // D-HL-12 (JP 07/12) : les caches hors ligne du compte sont purgés, ses écritures (file, copies locales) gardées
+    // pour sa prochaine connexion.
+    releaseOffline();
+    const leaving = userIdRef.current;
+    if (leaving) await purgeOfflineOnLogout(leaving);
     await Promise.all([setAuthToken(null), clearCachedSession()]);
     setMeStale(false);
     setState({ ready: true, token: null, user: null, me: null });

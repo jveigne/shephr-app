@@ -29,27 +29,33 @@ import {
   teachingErrorCode,
   type TeachingChapterContent,
 } from '@/services/assemblyApi';
+import { readReaderFontSize, writeReaderFontSize } from '@/services/teachingCache';
+import { readOwned } from '@/services/offline/ownedStore';
+import { getNetworkSnapshot } from '@/services/offline/network';
 import {
-  readCachedChapter,
-  readPendingProgress,
-  readReaderFontSize,
+  discardTeachingProgress,
+  forgetTeachingChapter,
+  isTeachingPending,
   recordTeachingComplete,
   recordTeachingPosition,
-  removeCachedChapter,
+  resendTeachingProgress,
+  saveTeachingChapter,
+  teachingChapterResource,
+  teachingLabel,
+  teachingStore,
   updateCachedChapterProgress,
-  writeCachedChapter,
-  writeReaderFontSize,
-} from '@/services/teachingCache';
+  type LocalTeachingProgress,
+} from '@/services/offline/teachingLocal';
+import { offlineFailureReason } from '@/utils/offlineErrors';
 import { chapterShortLabel, chapterSummary, chapterTitle, videoMinutes } from '@/utils/teaching';
 import { goBack } from '@/utils/navigation';
+import { notify } from '@/utils/dialogs';
 
 /** Tailles du texte de la liseuse (A− / A+) ; la maquette lit à 16. */
 const FONT_SIZES = [14, 16, 18, 20, 23];
 const DEFAULT_FONT_SIZE = 16;
 /** Contrat §5.5 : au plus un envoi toutes les 10 s pendant la lecture, plus à la sortie de l'écran. */
 const SEND_EVERY_MS = 10_000;
-/** Texte déjà gardé sur l'appareil : au-delà de ce délai sans réponse du réseau, on l'affiche. */
-const CACHE_AFTER_MS = 2_500;
 
 /**
  * Un chapitre — D-FIN-13 (JP 06/11), D-FIN-07 pour la liseuse, maquette Enseignement, écrans 3 à 5. Un écran, trois temps :
@@ -61,8 +67,11 @@ const CACHE_AFTER_MS = 2_500;
  *   <li>la FIN, au bout du texte (« un état, avec une carte ») : vidéo si le chapitre en a une, « J'ai terminé », annulable,
  *       « Chapitre suivant ». Ordre libre (D-FIN-01) : aucun chapitre n'est bloqué par un autre.</li>
  * </ul>
- * Hors ligne (lot FIN, JP 06/11) : le dernier texte lu reste lisible, la position et « J'ai terminé » attendent le réseau
- * (`services/teachingCache`), une panne ou une session expirée n'efface rien. Sans vidéo publiée : ni bouton ni lecteur.
+ * Hors ligne (lot FIN, JP 06/11) : le dernier texte lu reste lisible, la position et « J'ai terminé » attendent le réseau,
+ * une panne ou une session expirée n'efface rien. Sans vidéo publiée : ni bouton ni lecteur. D-HL-26 (JP 07/12, lot OFF-5,
+ * contrat 07_12_2026/04 §8.2) : LOCAL D'ABORD — le texte gardé (`teaching.chapter.{id}`, préchargé par `teaching.pack`)
+ * s'affiche aussitôt et se revalide si le réseau est là ; position et « J'ai terminé » passent par la file générique
+ * (`teaching.local` → `teaching.progress`) : un refus du serveur s'affiche ici (« Renvoyer » / « Retirer »).
  * `?resume=1` (carte « Reprendre », bouton du parcours) ouvre directement la lecture.
  */
 export default function TeachingChapterScreen() {
@@ -77,9 +86,11 @@ type Status = 'loading' | 'ready' | 'comingSoon' | 'join' | 'gone' | 'error';
 function ChapterContent({ chapterId, resume }: { chapterId: string; resume: boolean }) {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
-  const { me, token } = useAuth();
+  const { me } = useAuth();
   const userId = me?.id ?? null;
   const attached = isAttachedAccount(me);
+  const local = teachingStore.use();
+  const localEntry = userId && local.ownerId === userId ? (local.value.chapters[chapterId] ?? null) : null;
 
   const [chapter, setChapter] = useState<TeachingChapterContent | null>(null);
   const [status, setStatus] = useState<Status>(attached ? 'loading' : 'join');
@@ -105,52 +116,52 @@ function ChapterContent({ chapterId, resume }: { chapterId: string; resume: bool
   /** Bloc à rétablir après une mise en page (reprise, changement de taille) ; null = l'utilisateur mène. */
   const restoreTo = useRef<number | null>(null);
   const resumed = useRef(false);
+  /** Libellé figé du résumé de file (RG-HL-49). */
+  const label = useRef('');
 
   // ─── Chargement ──────────────────────────────────────────────────────────────────────────────
 
   const load = useCallback(async () => {
     if (!attached || !userId || !chapterId) return;
-    const pending = (await readPendingProgress(userId))[chapterId];
-    const cached = await readCachedChapter(userId, chapterId);
+    const local = teachingStore.get();
+    const pending = local.ownerId === userId ? local.value.chapters[chapterId] : undefined;
+    const cached = (await readOwned<TeachingChapterContent>(userId, teachingChapterResource(chapterId)))?.value ?? null;
+    const online = getNetworkSnapshot().netOnline;
 
     const show = (next: TeachingChapterContent, fromCache: boolean) => {
       savedPosition.current = pending?.position ?? next.progress?.position ?? 0;
       const done = pending?.complete ?? !!next.progress?.completedAt;
       completedRef.current = done;
+      label.current = teachingLabel(next);
       setCompleted(done);
       setChapter(next);
       setOfflineCopy(fromCache);
       setStatus('ready');
     };
 
-    // Réseau lent : le texte gardé s'affiche sans attendre, la réponse le remplace si elle arrive avant l'entrée en lecture.
-    let answered = false;
-    const timer = cached
-      ? setTimeout(() => {
-          if (!answered) show(cached, true);
-        }, CACHE_AFTER_MS)
-      : null;
+    // RG-HL-40 : le texte gardé s'affiche sans attendre ; la réponse le remplace si elle arrive avant l'entrée en lecture.
+    if (cached && cached.id === chapterId) show(cached, !online);
+    if (!online) {
+      if (!cached) setStatus((cur) => (cur === 'ready' ? cur : 'error'));
+      return;
+    }
 
     try {
       const fresh = await getTeachingChapter(chapterId);
-      answered = true;
-      if (timer) clearTimeout(timer);
-      void writeCachedChapter(userId, fresh);
+      void saveTeachingChapter(userId, fresh);
       if (!reading.current) show(fresh, false);
       else setOfflineCopy(false); // déjà en lecture sur le texte gardé : on ne déplace pas le lecteur
     } catch (e) {
-      answered = true;
-      if (timer) clearTimeout(timer);
       const code = teachingErrorCode(e);
       if (!isTeachingRefusal(e)) {
         // Lot FIN (JP 06/11) : une panne ou une session expirée n'efface rien.
-        if (cached) show(cached, true);
+        if (cached) setOfflineCopy(true);
         else setStatus((cur) => (cur === 'ready' ? cur : 'error'));
       } else if (code === 'TEACHING_JOIN_REQUIRED') {
         setStatus('join');
       } else {
         // Refus du serveur (chapitre retiré ou à venir, D-FIN-14) : le texte gardé ne doit plus se relire.
-        void removeCachedChapter(userId, chapterId);
+        void forgetTeachingChapter(userId, chapterId);
         setStatus(code === 'TEACHING_CHAPTER_UNAVAILABLE' ? 'comingSoon' : 'gone');
       }
     }
@@ -165,13 +176,14 @@ function ChapterContent({ chapterId, resume }: { chapterId: string; resume: bool
 
   // ─── Position de lecture ─────────────────────────────────────────────────────────────────────
 
-  /** Contrat §5.5 : envoi différé. Écrit d'abord sur l'appareil (`teachingCache`), une panne ne perd rien. */
+  /** Contrat §5.5 : envoi différé. Écrit d'abord sur l'appareil (`teaching.local`, D-HL-26), une panne ne perd rien. */
   const sendPosition = useCallback(() => {
     if (!userId || !reading.current || restoreTo.current != null) return;
     if (position.current === lastSent.current) return;
     lastSent.current = position.current;
-    void recordTeachingPosition(userId, token, chapterId, position.current);
-  }, [userId, token, chapterId]);
+    // Position : refaite au prochain défilement et gardée dans la copie du chapitre ; un échec ne bloque rien.
+    recordTeachingPosition(chapterId, label.current, position.current).catch(() => undefined);
+  }, [userId, chapterId]);
 
   /** À la sortie : la position part, et la copie gardée la retient pour une relecture hors ligne. */
   const leave = useCallback(() => {
@@ -207,9 +219,9 @@ function ChapterContent({ chapterId, resume }: { chapterId: string; resume: bool
     (at: number) => {
       if (!userId) return;
       lastSent.current = at;
-      void recordTeachingPosition(userId, token, chapterId, at);
+      recordTeachingPosition(chapterId, label.current, at).catch(() => undefined);
     },
-    [userId, token, chapterId],
+    [userId, chapterId],
   );
 
   const startReading = useCallback(() => {
@@ -295,7 +307,12 @@ function ChapterContent({ chapterId, resume }: { chapterId: string; resume: bool
     completedRef.current = done;
     setCompleted(done);
     sendPosition();
-    void recordTeachingComplete(userId, token, chapterId, done);
+    // Revue 07/12 (RG-HL-41) : un enregistrement impossible (magasin pas encore chargé) est DIT, et la case revient.
+    recordTeachingComplete(chapterId, label.current, done).catch(() => {
+      completedRef.current = !done;
+      setCompleted(!done);
+      notify(t('common.appName'), t('errors.saveFailed'));
+    });
     void updateCachedChapterProgress(userId, chapterId, {
       position: lastSent.current ?? position.current,
       completed: done,
@@ -335,7 +352,12 @@ function ChapterContent({ chapterId, resume }: { chapterId: string; resume: bool
   const videoCount = videoMinutes(chapter.video?.durationSeconds);
   const canPlay = !!chapter.video && isVideoPlayerAvailable();
 
-  const end = <ChapterEnd chapter={chapter} completed={completed} playing={watching} onDone={setDone} />;
+  const end = (
+    <>
+      <ChapterEnd chapter={chapter} completed={completed} playing={watching} onDone={setDone} />
+      <ProgressSyncState entry={localEntry} />
+    </>
+  );
 
   if (mode === 'opening') {
     const part = chapter.partNumber != null && chapter.partNumber > 0 ? chapter.partNumber : null;
@@ -438,6 +460,35 @@ function ChapterContent({ chapterId, resume }: { chapterId: string; resume: bool
 
 function watchLabel(t: (key: string, options?: any) => string, minutes: number | null): string {
   return minutes != null ? t('teaching.chapter.watch', { count: minutes }) : t('teaching.chapter.watchShort');
+}
+
+/**
+ * D-HL-26 / RG-HL-44 (JP 07/12, lot OFF-5) — l'avancement de ce chapitre encore sur le téléphone : « en attente d'envoi »,
+ * ou refusé par le serveur (raison, « Renvoyer », « Retirer ») — jamais une perte silencieuse.
+ */
+function ProgressSyncState({ entry }: { entry: LocalTeachingProgress | null }) {
+  const { t } = useLanguage();
+  if (!entry) return null;
+  if (!entry.rejected) {
+    return isTeachingPending(entry) ? (
+      <Text style={styles.syncPending}>{t('offline.teaching.pending')}</Text>
+    ) : null;
+  }
+  return (
+    <View style={styles.syncRejected}>
+      <Text style={styles.syncRejectedText}>
+        {t('offline.teaching.notSent', { reason: offlineFailureReason(entry.rejected, t) })}
+      </Text>
+      <View style={styles.syncActions}>
+        <Pressable onPress={() => void resendTeachingProgress(entry.clientId)} accessibilityRole="button" hitSlop={8}>
+          <Text style={styles.syncAction}>{t('offline.teaching.resend')}</Text>
+        </Pressable>
+        <Pressable onPress={() => void discardTeachingProgress(entry.clientId)} accessibilityRole="button" hitSlop={8}>
+          <Text style={styles.syncAction}>{t('offline.teaching.remove')}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
 }
 
 function BackButton() {
@@ -570,5 +621,18 @@ const styles = StyleSheet.create({
   doneText: { flex: 1, fontFamily: fonts.sans, fontSize: 14.5, fontWeight: '600', color: colors.moss },
   undo: { fontFamily: fonts.sans, fontSize: 13.5, color: colors.ink2, textDecorationLine: 'underline' },
   nextLink: { alignItems: 'center', paddingVertical: 10 },
+  syncPending: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 10, textAlign: 'center' },
+  syncRejected: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: radii.md,
+    backgroundColor: colors.paper,
+    borderWidth: 1,
+    borderColor: colors.clay,
+    gap: 8,
+  },
+  syncRejectedText: { fontFamily: fonts.sans, fontSize: 13, color: colors.clay, lineHeight: 18 },
+  syncActions: { flexDirection: 'row', gap: 18 },
+  syncAction: { fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '600', color: colors.moss },
   nextText: { fontFamily: fonts.sans, fontSize: 14.5, fontWeight: '600', color: colors.moss },
 });

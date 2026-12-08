@@ -6,7 +6,7 @@ import ScreenShell from '@/components/ScreenShell';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
-import { YearSelector, GoalLineCard, GoalEmptyState } from '@/components/GoalCards';
+import { YearSelector, GoalLineCard, GoalEmptyState, GoalsLocalBlock, GoalsSavedAt } from '@/components/GoalCards';
 import UnitMembersAggregate from '@/components/UnitMembersAggregate';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -14,6 +14,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { goalName } from '@/utils/goalName';
 import { hasGoalsAccess, hasPerimeterView, isSubCoordinatorLeader } from '@/services/authApi';
 import { useGoalsData } from '@/hooks/useGoalsData';
+import { useNetworkStatus } from '@/services/offline/network';
 import {
   getMyAssemblyGoal,
   type ActiveGoal,
@@ -36,8 +37,10 @@ export default function MemberGoalsScreen() {
   const { me } = useAuth();
   const { t } = useLanguage();
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
-  const { goal, pledges, lines, submitted, anyEditable, loading, error, reload } =
+  const { goal, pledges, lines, submitted, anyEditable, loading, error, reload, submitPending, localItems, savedAt } =
     useGoalsData(selectedYear);
+  // RG-HL-47 (JP 07/12, lot OFF-4) : les actions qui restent en ligne (relances, D-HL-24) sont grisées hors ligne.
+  const { online } = useNetworkStatus();
   const [refreshing, setRefreshing] = useState(false);
   /**
    * Signal d'invalidation des blocs repliés (« Engagement de mon assemblée », détail nominatif) :
@@ -105,6 +108,25 @@ export default function MemberGoalsScreen() {
     );
   }
 
+  // RG-HL-40 (JP 07/12, lot OFF-4) : aucun But gardé sur le téléphone et pas encore de réponse — hors ligne, on le
+  // dit (« Disponible avec du réseau ») plutôt que d'annoncer « aucun objectif » ; en ligne, la lecture est en cours.
+  if (!goal && !error) {
+    return online ? (
+      <ScreenShell>
+        <View style={styles.centerBox}>
+          <Text style={styles.emptyHint}>{t('common.loading')}</Text>
+        </View>
+      </ScreenShell>
+    ) : (
+      <GoalEmptyState
+        icon="cloud-offline-outline"
+        title={t('offline.onlineOnly')}
+        hint={t('offline.onlineOnlyHint')}
+        onRetry={onRefresh}
+      />
+    );
+  }
+
   if (error === 'NO_GOAL' || !goal) {
     return (
       <GoalEmptyState
@@ -143,6 +165,7 @@ export default function MemberGoalsScreen() {
         <Ionicons name="flag-outline" size={22} color={colors.mossSoft} />
         <Text style={styles.title}>{t('goals.title')}</Text>
       </View>
+      <GoalsSavedAt savedAt={savedAt} />
       <View style={styles.viewChip}>
         <Text style={styles.viewChipText}>
           {t('views.badge')} : {t('views.member')}
@@ -204,12 +227,17 @@ export default function MemberGoalsScreen() {
               désigné faiseur de disciple — un simple fidèle n'a donc de disciple ni à relancer,
               ni à afficher. L'écran ne calcule aucun périmètre : il affiche ce que renvoie
               `GET /goals/reminders/scopes`. */}
+          {/* D-HL-24 / G8 (JP 07/12, lot OFF-4) : relancer reste EN LIGNE (anti-spam 24 h) — grisé hors ligne. */}
           {leader && (
-            <Card variant="tinted" style={styles.navCard} onPress={() => router.push('/(tabs)/goals/remind')}>
+            <Card
+              variant="tinted"
+              style={[styles.navCard, !online && styles.navDisabled]}
+              onPress={online ? () => router.push('/(tabs)/goals/remind') : undefined}
+            >
               <Ionicons name="paper-plane-outline" size={18} color={colors.mossDeep} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.navTitle}>{t('goals.nav.remind')}</Text>
-                <Text style={styles.navHint}>{t('goals.nav.remindHint')}</Text>
+                <Text style={styles.navHint}>{online ? t('goals.nav.remindHint') : t('offline.onlineOnly')}</Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
             </Card>
@@ -235,6 +263,8 @@ export default function MemberGoalsScreen() {
           />
         ))}
       </View>
+
+      <GoalsLocalBlock items={localItems} />
 
       {/* L'AVANCEMENT n'est pas verrouillé par la soumission (« les montants sont verrouillés,
           l'état actuel reste modifiable ») : on ne le gate donc pas sur `anyEditable`, qui décrit
@@ -263,7 +293,9 @@ export default function MemberGoalsScreen() {
       {submitted ? (
         <Card variant="paper2" style={styles.banner}>
           <Ionicons name="lock-closed-outline" size={18} color={colors.moss} />
-          <Text style={styles.bannerText}>{t('goals.member.submittedBanner')}</Text>
+          <Text style={styles.bannerText}>
+            {submitPending ? t('offline.goals.submittedPending') : t('goals.member.submittedBanner')}
+          </Text>
         </Card>
       ) : (
         pledges.length > 0 && anyEditable && (
@@ -312,6 +344,8 @@ export default function MemberGoalsScreen() {
  */
 function MyAssemblyBlock({ year, goal, refreshToken }: { year: number; goal: ActiveGoal; refreshToken: string }) {
   const { t } = useLanguage();
+  // Lot OFF-4 (JP 07/12) : agrégat de l'assemblée = OFF-6, lu en ligne seulement — aucun appel hors ligne.
+  const { online } = useNetworkStatus();
   const [expanded, setExpanded] = useState(false);
   const [data, setData] = useState<MyAssemblyGoalResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -330,7 +364,7 @@ function MyAssemblyBlock({ year, goal, refreshToken }: { year: number; goal: Act
   }, [year, refreshToken]);
 
   useEffect(() => {
-    if (!expanded || loaded || loading) return;
+    if (!expanded || loaded || loading || !online) return;
     setLoading(true);
     getMyAssemblyGoal(year)
       .then((d) => {
@@ -345,7 +379,7 @@ function MyAssemblyBlock({ year, goal, refreshToken }: { year: number; goal: Act
         setLoaded(true);
         setLoading(false);
       });
-  }, [expanded, loaded, loading, year]);
+  }, [expanded, loaded, loading, online, year]);
 
   const catById = new Map(goal.categories.map((c) => [c.id, c]));
   const fmtFor = (categoryId: string, v: number | null) => {
@@ -375,6 +409,7 @@ function MyAssemblyBlock({ year, goal, refreshToken }: { year: number; goal: Act
         <View style={{ marginTop: 10 }}>
           <Text style={styles.assemblyHint}>{t('goals.member.assemblyHint')}</Text>
           {loading && <ActivityIndicator color={colors.moss} style={{ marginTop: 10 }} />}
+          {!online && !loaded && <Text style={styles.assemblyEmpty}>{t('offline.onlineOnly')}</Text>}
 
           {/* RG-BQ-06 — le suivi de soumission est un COMPTEUR DE PERSONNES, jamais un booléen. */}
           {!loading && data != null && data.totalMembers > 0 && (
@@ -403,7 +438,7 @@ function MyAssemblyBlock({ year, goal, refreshToken }: { year: number; goal: Act
                 : t('errors.tryAgain')}
             </Text>
           )}
-          {!loading && errorCode == null && filled.length === 0 && (
+          {!loading && loaded && errorCode == null && filled.length === 0 && (
             <Text style={styles.assemblyEmpty}>{t('goals.member.assemblyEmpty')}</Text>
           )}
           {!loading &&
@@ -491,6 +526,7 @@ const styles = StyleSheet.create({
   },
   navTitle: { fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '600', color: colors.ink },
   navHint: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 2, lineHeight: 16 },
+  navDisabled: { opacity: 0.55 },
   footnote: {
     fontFamily: fonts.sans,
     fontSize: 12,

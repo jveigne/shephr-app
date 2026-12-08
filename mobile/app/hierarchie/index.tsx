@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,7 @@ import {
   RefreshControl,
   ActivityIndicator,
 } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { goBack } from '@/utils/navigation';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,8 +33,28 @@ import {
   type LeaderHierarchyResponse,
   type SupervisionOverview,
 } from '@/services/leadersApi';
-import { ENTITLEMENT_HIERARCHIE_SUIVI, getPersonalEntitlements } from '@/services/entitlementsApi';
+import {
+  ENTITLEMENT_HIERARCHIE_SUIVI,
+  getPersonalEntitlements,
+  type PersonalEntitlements,
+} from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { useOutbox } from '@/services/offline/outbox';
+import { GOALS_ACTIVE_MAX_AGE_MS, GOALS_ACTIVE_RESOURCE } from '@/services/offline/goalsLocal';
+import {
+  applyPersonalEntitlements,
+  LEAD_AGE_MID,
+  LEAD_AGE_SHORT,
+  LEAD_HIER_PERSONAL,
+  LEAD_HIER_SUPERVISION,
+  LEAD_HIER_TREE,
+  leadGoalsPerimeter,
+  useLeadLocks,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /**
  * Hiérarchie des dirigeants (Lot H3 — 21/07) : arbre du leadership renvoyé par le backend,
@@ -58,6 +78,10 @@ import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
  *   3. `app/hierarchie/vie.tsx` « Vie de mon leadership », offre Caleb (HIERARCHIE_SUIVI) :
  *      cadenas sur la carte sans le droit (droit PERSONNEL, D-ABO-36 — aucun prix, D-ABO-13).
  * Axe : la CHAÎNE de supervision (supervisor_id récursif), jamais la géographie (D-ABO-31).
+ *
+ * D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — arbre (`lead.hier.tree`), pastille (`lead.hier.supervision`),
+ * cadenas Caleb (`lead.hier.personal` + mémoire `lead.locks`) et totaux (`goals.active` + `lead.goals.perimeter.{année}`)
+ * s'affichent depuis le téléphone, puis se revalident au focus si le réseau est là ; hors ligne, « Données du {date} ».
  */
 type HierarchyStatsAccess = 'unknown' | 'open' | 'locked';
 
@@ -142,54 +166,59 @@ export default function HierarchieScreen() {
   const insets = useSafeAreaInsets();
   const { me, isLeader } = useAuth();
   const { t } = useLanguage();
-  const [data, setData] = useState<LeaderHierarchyResponse | null>(null);
-  const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const { online } = useNetworkStatus();
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState<ViewMode>('leaders');
-  // D-HIE-01 (JP 28/10) : aperçu de supervision (pastille de « Mon leadership », RG-HIE-29) et droit
-  // Caleb (cadenas de « Vie de mon leadership ») — relus au focus : on revient des sous-pages.
-  const [overview, setOverview] = useState<SupervisionOverview | null>(null);
-  const [access, setAccess] = useState<HierarchyStatsAccess>('unknown');
-  const loadCards = useCallback(async () => {
-    const [o, personal] = await Promise.allSettled([fetchSupervisionOverview(), getPersonalEntitlements()]);
-    if (o.status === 'fulfilled') setOverview(o.value);
-    if (personal.status === 'fulfilled') {
-      setAccess(personal.value.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ? 'open' : 'locked');
-    }
-    // Panne : on garde l'état connu ; la page 3 reste juge (un 403 y affiche le verrou).
-  }, []);
-  const load = useCallback(async () => {
-    try {
-      setData(await fetchLeaderHierarchy());
-      setError(false);
-    } catch {
-      setError(true);
-    }
-    setLoading(false);
-  }, []);
-
   // R6 (RG-HIE-22, JP 29/10) : l'arbre (« Je rends compte à … », dirigeants suivis) est relu au focus
   // comme les cartes — au retour de « Mon leadership » une désignation / un retrait est déjà visible
   // (parité avec le web, qui invalide `['leaders','hierarchy']`). Le focus couvre aussi le montage.
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-      void loadCards();
-    }, [load, loadCards]),
+  // D-HL-37 (JP 08/12) : relu au focus seulement avec du réseau, la dernière valeur gardée s'affiche d'abord.
+  const treeRes = useLeadResource<LeaderHierarchyResponse>(
+    LEAD_HIER_TREE,
+    ({ timeout }) => fetchLeaderHierarchy({ timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
   );
+  // D-HIE-01 (JP 28/10) : aperçu de supervision (pastille de « Mon leadership », RG-HIE-29) et droit
+  // Caleb (cadenas de « Vie de mon leadership ») — relus au focus : on revient des sous-pages.
+  const overviewRes = useLeadResource<SupervisionOverview>(
+    LEAD_HIER_SUPERVISION,
+    ({ timeout }) => fetchSupervisionOverview({ timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT },
+  );
+  const personalRes = useLeadResource<PersonalEntitlements>(
+    LEAD_HIER_PERSONAL,
+    ({ timeout }) => getPersonalEntitlements({ timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT, onFetched: (owner, p) => applyPersonalEntitlements(owner, p.codes) },
+  );
+  const locks = useLeadLocks();
+  const data = treeRes.data;
+  const overview = overviewRes.data;
+  // D-HL-38 (JP 08/12) : un verrou mémorisé l'emporte ; sans droit connu, ni cadenas ni ouverture (la page 3 tranche).
+  // Panne : on garde l'état connu ; la page 3 reste juge (un 403 y affiche le verrou).
+  const access: HierarchyStatsAccess = locks?.caleb
+    ? 'locked'
+    : personalRes.data
+      ? personalRes.data.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ? 'open' : 'locked'
+      : 'unknown';
+  const error = !data && !!treeRes.error;
+  const offlineLine = useLeadOfflineLine(treeRes);
 
   // D-ESS-01 (JP 30/11) : année offerte Caleb activée (page 3) → cadenas de la carte relu.
+  const refreshPersonal = personalRes.refresh;
   useEntitlementsChanged(() => {
-    void loadCards();
+    void refreshPersonal();
   });
 
   const onRefresh = async () => {
     setRefreshing(true);
-    try { await Promise.all([load(), loadCards()]); } finally { setRefreshing(false); }
+    try {
+      await Promise.all([treeRes.refresh(), overviewRes.refresh(), personalRes.refresh()]);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  if (loading) {
+  if (treeRes.loading && online) {
     return (
       <ScreenShell withTabBar={false}>
         <View style={{ alignItems: 'center', paddingTop: 80 }}>
@@ -236,6 +265,7 @@ export default function HierarchieScreen() {
         <Text style={styles.title}>{t('hierarchy.title')}</Text>
       </View>
       <Text style={styles.subtitle}>{intro}</Text>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {/* « À qui je rends compte » : une mention AU-DESSUS de la vue — l'arbre, lui, ne contient
           que ce qui est en dessous du dirigeant (JP 30/07). */}
@@ -305,8 +335,8 @@ export default function HierarchieScreen() {
       </View>
 
       <View style={{ gap: 8, marginTop: 14 }}>
-        {error && <Text style={styles.empty}>{t('hierarchy.loadError')}</Text>}
-        {!error && roots.length === 0 && <Text style={styles.empty}>{t('hierarchy.empty')}</Text>}
+        {error && online && <Text style={styles.empty}>{t('hierarchy.loadError')}</Text>}
+        {!error && !!data && roots.length === 0 && <Text style={styles.empty}>{t('hierarchy.empty')}</Text>}
         {view === 'leaders'
           ? roots.map((root) => (
               <LeaderNodeRow key={root.id} node={root} depth={0} meId={me?.id ?? null} />
@@ -361,19 +391,21 @@ export default function HierarchieScreen() {
  */
 function LeadershipTotals({ unitCount, memberCount }: { unitCount: number; memberCount: number }) {
   const { t } = useLanguage();
-  const [goal, setGoal] = useState<ActiveGoal | null>(null);
-  const [lines, setLines] = useState<AggregateLine[] | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    getActiveGoal()
-      .then(async (g) => {
-        const l = await getMyPerimeterAggregate(g.currentYear);
-        if (!cancelled) { setGoal(g); setLines(l); }
-      })
-      .catch(() => { if (!cancelled) { setGoal(null); setLines(null); } });
-    return () => { cancelled = true; };
-  }, []);
+  // D-HL-37 (JP 08/12) : But gardé par OFF-4 (`goals.active`, lu sous son nom exact) + agrégat gardé `lead.*` — jamais
+  // recalculés ; les saisies en attente d'envoi n'y sont pas comptées (ligne dédiée).
+  const goalRes = useOfflineResource<ActiveGoal>(GOALS_ACTIVE_RESOURCE, ({ timeout }) => getActiveGoal({ timeout }), {
+    maxAgeMs: GOALS_ACTIVE_MAX_AGE_MS,
+    revalidateOnFocus: false,
+  });
+  const goal = goalRes.data;
+  const linesRes = useLeadResource<AggregateLine[]>(
+    goal ? leadGoalsPerimeter(goal.currentYear) : null,
+    ({ timeout }) => getMyPerimeterAggregate(goal?.currentYear, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
+  );
+  const lines = linesRes.data;
+  const pending = useOutbox().pending.length > 0;
+  const offlineLine = useLeadOfflineLine(lines ? linesRes : null);
 
   if (!goal || !lines) return null;
 
@@ -414,6 +446,8 @@ function LeadershipTotals({ unitCount, memberCount }: { unitCount: number; membe
         })
       )}
       <Text style={styles.totalsHint}>{t('hierarchy.leadershipHint')}</Text>
+      {pending && <Text style={styles.totalsHint}>{t('offline.lead.pendingNotCounted')}</Text>}
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
     </Card>
   );
 }
@@ -554,6 +588,7 @@ function UnitRow({ unit, depth, leaderName, hideLocality }: {
 
 const styles = StyleSheet.create({
   totalsCard: { marginTop: 14, paddingHorizontal: 16, paddingVertical: 14 },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   totalsHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
   totalsTitle: { fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '700', color: colors.ink },
   totalsLine: {

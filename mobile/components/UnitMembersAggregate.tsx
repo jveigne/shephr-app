@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Card from '@/components/Card';
@@ -13,6 +13,9 @@ import {
   type ActiveGoal,
   type MembersAggregateResponse,
 } from '@/services/goalsApi';
+import { getNetworkSnapshot, useNetworkStatus } from '@/services/offline/network';
+import { useOutbox } from '@/services/offline/outbox';
+import { LEAD_AGE_MID, leadGoalsMembers, useLeadOfflineLine, useLeadResource } from '@/services/offline/leadCache';
 
 /**
  * Détail NOMINATIF d'une assemblée (RG-BQ-05/06) — réservé aux dirigeants dont le périmètre Goals
@@ -26,6 +29,9 @@ import {
  * <p>Ce qu'il a ajouté : le compteur « 7/12 membres ont soumis » et la liste des personnes en
  * retard, lues sur `roster` (parti des PERSONNES) et jamais sur `lines[].members` (parti des
  * ENGAGEMENTS, donc aveugle aux non-déclarants — précisément ceux qu'il faut relancer).
+ *
+ * <p>D-HL-37 (JP 08/12, lot OFF-6) : détail gardé à l'ouverture (index LRU `lead.details-idx`), affiché d'abord depuis
+ * le téléphone (« Données du … » hors ligne), jamais recomposé avec les saisies en attente ; la relance reste en ligne.
  */
 export default function UnitMembersAggregate({
   unitId,
@@ -48,41 +54,35 @@ export default function UnitMembersAggregate({
 }) {
   const { t } = useLanguage();
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const [data, setData] = useState<MembersAggregateResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [denied, setDenied] = useState(false);
-  /** Une tentative a eu lieu — succès OU échec. Sans ce drapeau, un échec autre qu'un 403
-   *  relancerait l'appel EN BOUCLE : `denied` reste false, `data` reste null, `loading` repasse à
-   *  false, et l'effet se rejoue. Même remède que `MyAssemblyBlock` (goals/member.tsx). */
-  const [loaded, setLoaded] = useState(false);
+  const { online } = useNetworkStatus();
+  const pendingWrites = useOutbox().pending.length > 0;
+  // Chargé au premier dépliage (une ressource gardée, relue au réseau ; un échec ne relance pas en boucle).
+  const [opened, setOpened] = useState(defaultExpanded);
+  const res = useLeadResource<MembersAggregateResponse>(
+    leadGoalsMembers(unitId, year),
+    ({ timeout }) => fetchMembersAggregate(unitId, year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'details', enabled: opened || expanded, revalidateOnFocus: false },
+  );
+  const status = (res.error as { response?: { status?: number } } | null)?.response?.status;
+  const denied = status === 403;
+  const data = denied ? null : res.data;
+  const loading = res.loading && online;
+  const loaded = !!res.data || !!res.error;
+  const offlineLine = useLeadOfflineLine(expanded ? res : null);
+  // Jeton d'invalidation de l'écran : relecture réseau (la donnée affichée reste jusqu'à la réponse).
+  const { refresh } = res;
+  const firstToken = useRef(refreshToken);
+  useEffect(() => {
+    if (refreshToken === firstToken.current || !(opened || expanded)) return;
+    if (getNetworkSnapshot().netOnline) void refresh();
+  }, [refreshToken, opened, expanded, refresh]);
   const [reminding, setReminding] = useState<string | null>(null);
-  const [reminded, setReminded] = useState<Record<string, true>>({});
-
-  useEffect(() => {
-    setData(null);
-    setDenied(false);
-    setLoaded(false);
-    setReminded({});
-  }, [unitId, year, refreshToken]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setData(await fetchMembersAggregate(unitId, year));
-      setDenied(false);
-    } catch (e: any) {
-      setData(null);
-      setDenied(e?.response?.status === 403);
-    } finally {
-      setLoaded(true);
-      setLoading(false);
-    }
-  }, [unitId, year]);
-
-  useEffect(() => {
-    if (!expanded || loaded || loading) return;
-    load();
-  }, [expanded, loaded, loading, load]);
+  // Relances faites, rangées sous l'assemblée / l'année / le jeton : un autre contexte repart à zéro.
+  const remindKey = `${unitId}|${year}|${refreshToken}`;
+  const [remindedState, setRemindedState] = useState<{ key: string; map: Record<string, true> }>({ key: remindKey, map: {} });
+  const reminded = remindedState.key === remindKey ? remindedState.map : {};
+  const setReminded = (f: (r: Record<string, true>) => Record<string, true>) =>
+    setRemindedState((prev) => ({ key: remindKey, map: f(prev.key === remindKey ? prev.map : {}) }));
 
   const catById = new Map(goal.categories.map((c) => [c.id, c]));
   const fmtFor = (categoryId: string, v: number | null) => {
@@ -119,7 +119,14 @@ export default function UnitMembersAggregate({
 
   return (
     <Card variant="paper2" style={styles.card}>
-      <Pressable onPress={() => setExpanded((e) => !e)} style={styles.header} hitSlop={6}>
+      <Pressable
+        onPress={() => {
+          setExpanded((e) => !e);
+          setOpened(true);
+        }}
+        style={styles.header}
+        hitSlop={6}
+      >
         <Ionicons name="people-outline" size={18} color={colors.mossSoft} />
         <Text style={styles.title}>
           {expanded ? t('goals.members.hide') : t('goals.members.show')}
@@ -140,10 +147,12 @@ export default function UnitMembersAggregate({
       {expanded && (
         <View style={{ marginTop: 10 }}>
           {loading && <ActivityIndicator color={colors.moss} />}
+          {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
+          {pendingWrites && data != null && <Text style={styles.savedAt}>{t('offline.lead.pendingNotCounted')}</Text>}
           {!loading && denied && <Text style={styles.empty}>{t('goals.members.forbidden')}</Text>}
           {/* Échec autre qu'un refus : le dire. Sans ça, le bloc se dépliait sur du vide — l'appel
               avait échoué et rien ne le signalait. */}
-          {!loading && !denied && loaded && data == null && (
+          {!loading && !denied && loaded && data == null && online && (
             <Text style={styles.empty}>{t('goals.members.loadFailed')}</Text>
           )}
           {!loading && !denied && data != null && (
@@ -179,7 +188,7 @@ export default function UnitMembersAggregate({
                       {m.late && <Text style={styles.latePill}>{t('goals.members.latePill')}</Text>}
                       <Pressable
                         onPress={() => onRemind(m.userId, m.fullName)}
-                        disabled={reminding === m.userId || reminded[m.userId] === true}
+                        disabled={!online || reminding === m.userId || reminded[m.userId] === true}
                         hitSlop={6}
                         style={styles.remindBtn}
                       >
@@ -231,6 +240,7 @@ export default function UnitMembersAggregate({
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginBottom: 6 },
   card: { paddingHorizontal: 16, paddingVertical: 14, marginTop: 14 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { flex: 1, fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '600', color: colors.ink },

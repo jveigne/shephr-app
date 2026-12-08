@@ -1,21 +1,54 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
+import Button from '@/components/Button';
 import ErrorBanner from '@/components/ErrorBanner';
 import MeetingReportCard from '@/components/MeetingReportCard';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
 import { GuestKindBadge } from '@/components/AssemblyGuestEditor';
 import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { deleteMeeting, getMeeting, type AssemblyGuestKind, type MeetingDetail } from '@/services/assemblyApi';
-import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { useAuth } from '@/contexts/AuthContext';
+import {
+  getMeeting,
+  listTeachingModules,
+  type AssemblyGuestKind,
+  type MeetingDetail,
+  type TeachingModule,
+} from '@/services/assemblyApi';
+import { hierarchyAccessDenied, ENTITLEMENT_HIERARCHIE_SUIVI } from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { offlineDateParams } from '@/services/offline/syncStatus';
+import { isLocalRef, refClientId } from '@/services/offline/lotKit';
+import {
+  deleteLocalMeeting,
+  discardLocal,
+  keepMine,
+  resendLocal,
+  serverIdOfLocal,
+  useAssemblyLocal,
+  type LocalMeeting,
+} from '@/services/offline/assemblyLocal';
+import { EMPTY_LOCAL, localDetail, localStatus } from '@/services/offline/assemblyView';
+import {
+  FRESH,
+  RES_MODULES,
+  meetingStamp,
+  resMeeting,
+  touchMeetingDetail,
+  writeMeetingEcho,
+} from '@/services/offline/assemblyCache';
+import { offlineFailureReason } from '@/utils/offlineErrors';
 import { fmtIsoDay, formatChapters, type MeetingReportInput } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
+
+const NONE = 'assembly.none';
 
 /**
  * Détail d'un compte rendu — §6.3 plan 23/09 (lot L5).
@@ -27,53 +60,77 @@ import { confirmDialog, notify } from '@/utils/dialogs';
  * l'application mêlés par nom (pastille Frère / Invité, D-JRN-01) ; carte « Ce que nous avons fait
  * en plus » (D-JRN-08) ; carte « Sujets de prière » (cadenas) seulement si le SERVEUR dit
  * `prayerTopicsVisible` (D-JRN-09 / RG-JRN-13) — jamais dans le texte copiable (D-JRN-10).
+ *
+ * D-HL-16 / D-HL-21 (JP 07/12, lot OFF-3, contrat 07_12_2026/04 §6.5) : LOCAL D'ABORD — détail en cache
+ * (`assembly.meeting.{id}`) ou CR du téléphone (`l-{clientId}`, redirigé vers l'id du serveur dès qu'il en a un) ; une
+ * modification en attente s'affiche par-dessus le détail du serveur. Copier / partager marche hors ligne sur l'état
+ * affiché (`utils/meetingReport` inchangé). Supprimer = suppression locale puis file (une création jamais tentée est
+ * simplement retirée). Refus : « Non envoyé — raison », « Renvoyer » / « Abandonner ma version » ; conflit
+ * `MEETING_CHANGED_SINCE` : « Reprendre la version du serveur » / « Garder ma version » (EN LIGNE).
  */
 export default function MeetingDetailScreen() {
   const { t } = useLanguage();
+  const { me } = useAuth();
+  const ownerId = me?.id ?? null;
+  const net = useNetworkStatus();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [detail, setDetail] = useState<MeetingDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [locked, setLocked] = useState(false);
+  const localStore = useAssemblyLocal();
+  const local = localStore.ownerId && localStore.ownerId === ownerId ? localStore.value : EMPTY_LOCAL;
+  const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!id) return;
-    setError(null);
-    try {
-      setDetail(await getMeeting(id));
-      setLocked(false);
-    } catch (e: any) {
-      if (hierarchyAccessDenied(e)) {
-        setDetail(null);
-        setLocked(true);
-        return;
-      }
-      setError(
-        e?.response?.status === 404
-          ? t('assemblyLife.detail.notFound')
-          : e?.response?.data?.message ?? t('assemblyLife.loadFailed'),
-      );
-    }
-  }, [id, t]);
+  // `l-{clientId}` : CR du téléphone ; s'il a reçu son id du serveur, l'écran passe sur celui-ci.
+  const localClientId = id && isLocalRef(id) ? refClientId(id) : null;
+  const ownLocal: LocalMeeting | null = localClientId ? (local.meetings[localClientId] ?? null) : null;
+  const redirectTo = localClientId ? serverIdOfLocal(localClientId) : null;
+  useEffect(() => {
+    if (redirectTo) router.replace(`/(tabs)/assembly/meeting/${redirectTo}` as Href);
+  }, [redirectTo]);
+
+  const serverId = id && !localClientId ? id : null;
+  const lm: LocalMeeting | null =
+    ownLocal ?? (serverId ? (Object.values(local.meetings).find((m) => m.serverId === serverId) ?? null) : null);
+  const status = lm ? localStatus(lm) : null;
+
+  const detailRes = useOfflineResource<MeetingDetail>(
+    serverId ? resMeeting(serverId) : NONE,
+    async ({ timeout }) => {
+      const d = await getMeeting(serverId!, { timeout });
+      if (ownerId) void touchMeetingDetail(ownerId, serverId!);
+      return d;
+    },
+    { enabled: !!serverId, maxAgeMs: FRESH.meeting, revalidateOnFocus: false },
+  );
+  const modulesRes = useOfflineResource<TeachingModule[]>(
+    RES_MODULES,
+    ({ timeout }) => listTeachingModules({ timeout }),
+    { enabled: !!lm, maxAgeMs: FRESH.modules, revalidateOnFocus: false },
+  );
 
   // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → relecture sans relancer l'app.
   useEntitlementsChanged(() => {
-    void load();
+    void detailRes.refresh();
   });
 
-  // Rechargé au retour du formulaire de modification.
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      (async () => {
-        await load();
-        if (active) setLoading(false);
-      })();
-      return () => {
-        active = false;
-      };
-    }, [load]),
+  const base = detailRes.data;
+  // Objet local en attente ou refusé : son état est affiché par-dessus le détail du serveur.
+  const detail: MeetingDetail | null = useMemo(
+    () => (lm && (status || !base) ? localDetail(lm, local, modulesRes.data, base) : base),
+    [lm, status, base, local, modulesRes.data],
   );
+
+  const lockedRead = detailRes.refused || !!hierarchyAccessDenied(detailRes.error);
+  // A11 (JP 07/12) : CR refusé faute d'offre Caleb → verrou en plus du « Non envoyé ».
+  const lockedWrite =
+    status?.kind === 'rejected' &&
+    status.failure.code === 'MODULE_ACCESS_DENIED' &&
+    status.failure.details?.moduleCode === ENTITLEMENT_HIERARCHIE_SUIVI;
+  // CR local retiré (abandonné, ou supprimé avant tout envoi) sans id du serveur : introuvable.
+  const notFound =
+    !detail &&
+    ((!!localClientId && !ownLocal && !redirectTo) ||
+      (detailRes.error as { response?: { status?: number } } | null)?.response?.status === 404);
+  const missing = !detail && !detailRes.loading && !lockedRead;
+  const when = offlineDateParams(detailRes.savedAt);
 
   const reportInput: MeetingReportInput | null = useMemo(
     () =>
@@ -116,20 +173,70 @@ export default function MeetingDetailScreen() {
       true,
     );
     if (!ok) return;
+    // D-HL-16 (JP 07/12) : suppression enregistrée sur le téléphone, envoyée par la file (jamais d'attente réseau).
+    const res = await deleteLocalMeeting({
+      localClientId: lm?.clientId ?? null,
+      serverId,
+      base:
+        serverId && base
+          ? {
+              unitId: base.unitId,
+              unitName: base.unitName ?? '',
+              state: {
+                meetingDate: base.meetingDate,
+                breadBreaking: base.breadBreaking,
+                attendeeIds: base.attendees.map((a) => a.userId),
+                moduleId: base.moduleId,
+                chapterIds: base.chapters.map((c) => c.id),
+                guestRefs: base.guests.map((g) => g.guestId),
+                notes: base.notes ?? '',
+                prayerTopics: null,
+              },
+              baseUpdatedAt: meetingStamp(base),
+              prayerTopicsVisible: base.prayerTopicsVisible,
+              guestLabels: Object.fromEntries(base.guests.map((g) => [g.guestId, { name: g.displayName, kind: g.kind }])),
+              attendeeNames: Object.fromEntries(base.attendees.map((a) => [a.userId, a.displayName])),
+            }
+          : null,
+    });
+    if (!res) {
+      notify(t('common.appName'), t('errors.deleteFailed'));
+      return;
+    }
+    router.back();
+  };
+
+  const onResend = async () => {
+    if (!lm) return;
+    await resendLocal('meeting', lm.clientId);
+  };
+
+  /** « Abandonner ma version » / « Reprendre la version du serveur » : l'objet local disparaît. */
+  const onDiscard = async () => {
+    if (!lm) return;
+    if (!(await discardLocal('meeting', lm.clientId))) {
+      notify(t('common.appName'), t('offline.onlineOnlyHint'));
+      return;
+    }
+    if (!lm.serverId) router.back();
+  };
+
+  /** « Garder ma version » (EN LIGNE) : la date du CR du serveur devient la base, l'objet repart. */
+  const onKeepMine = async () => {
+    if (!lm?.serverId || !ownerId) return;
+    setBusy(true);
     try {
-      await deleteMeeting(detail.id);
-      router.back();
+      const fresh = await getMeeting(lm.serverId);
+      await writeMeetingEcho(ownerId, fresh);
+      await keepMine(lm.clientId, meetingStamp(fresh));
     } catch (e: any) {
-      if (hierarchyAccessDenied(e)) {
-        setDetail(null);
-        setLocked(true);
-        return;
-      }
-      notify(t('common.appName'), e?.response?.data?.message ?? t('errors.deleteFailed'));
+      notify(t('common.appName'), e?.response?.data?.message ?? t('offline.onlineOnlyHint'));
+    } finally {
+      setBusy(false);
     }
   };
 
-  if (loading) {
+  if (detailRes.loading && !detail) {
     return (
       <ScreenShell>
         <View style={{ marginTop: 60, alignItems: 'center' }}>
@@ -139,6 +246,9 @@ export default function MeetingDetailScreen() {
     );
   }
 
+  const conflict = status?.kind === 'rejected' && status.failure.code === 'MEETING_CHANGED_SINCE';
+  const canWrite = !!detail?.canWrite && !(lm?.deleted && status?.kind !== 'rejected');
+
   return (
     <ScreenShell>
       <View style={styles.headerRow}>
@@ -146,7 +256,7 @@ export default function MeetingDetailScreen() {
           <Ionicons name="chevron-back" size={22} color={colors.ink2} />
         </Pressable>
         <View style={{ flex: 1 }} />
-        {detail?.canWrite && (
+        {canWrite && detail && (
           <>
             <Pressable
               style={styles.iconBtn}
@@ -167,8 +277,74 @@ export default function MeetingDetailScreen() {
         )}
       </View>
 
-      {!!error && <ErrorBanner message={error} onRetry={load} />}
-      {locked && <CalebAssemblyLock />}
+      {missing && (
+        <ErrorBanner
+          message={
+            notFound
+              ? t('assemblyLife.detail.notFound')
+              : net.online
+                ? t('assemblyLife.loadFailed')
+                : t('offline.banner.noData')
+          }
+          onRetry={serverId ? () => void detailRes.refresh() : undefined}
+        />
+      )}
+      {lockedRead && !detail && <CalebAssemblyLock />}
+      {!net.online && !!when && !!detail && !status && (
+        <Text style={styles.savedAt}>{t('offline.savedAt', { date: t('offline.dateAt', when) })}</Text>
+      )}
+
+      {/* D-HL-16 / D-HL-18 (JP 07/12) : état local du CR — en attente, refusé, ou en conflit. */}
+      {status?.kind === 'pending' && (
+        <Card variant="paper2" style={styles.localCard}>
+          <Ionicons name="cloud-upload-outline" size={16} color={colors.earthDeep} />
+          <Text style={[styles.localText, { flex: 1 }]}>{t('offline.assembly.localDraft')}</Text>
+        </Card>
+      )}
+      {status?.kind === 'rejected' && lm && (
+        <Card variant="paper2" style={styles.rejectCard}>
+          <Text style={styles.rejectText}>
+            {conflict
+              ? t('offline.assembly.conflict')
+              : t('offline.assembly.notSent', { reason: offlineFailureReason(status.failure, t) })}
+          </Text>
+          {lockedWrite && <CalebAssemblyLock compact />}
+          <View style={styles.rejectActions}>
+            {conflict ? (
+              <>
+                <Button
+                  label={t('offline.assembly.keepMine')}
+                  onPress={onKeepMine}
+                  loading={busy}
+                  disabled={!net.online || busy}
+                  height={42}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  label={t('offline.assembly.useServer')}
+                  variant="ghost"
+                  onPress={onDiscard}
+                  disabled={busy}
+                  height={42}
+                  style={{ flex: 1 }}
+                />
+              </>
+            ) : (
+              <>
+                <Button label={t('offline.assembly.resend')} onPress={onResend} height={42} style={{ flex: 1 }} />
+                <Button
+                  label={t('offline.assembly.remove')}
+                  variant="ghost"
+                  onPress={onDiscard}
+                  height={42}
+                  style={{ flex: 1 }}
+                />
+              </>
+            )}
+          </View>
+          {conflict && !net.online && <Text style={styles.hint}>{t('offline.onlineOnly')}</Text>}
+        </Card>
+      )}
 
       {detail && reportInput && (
         <>
@@ -288,4 +464,10 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
+  savedAt: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 8 },
+  localCard: { marginTop: 12, paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  localText: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.earthDeep, fontWeight: '600' },
+  rejectCard: { marginTop: 12, paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
+  rejectText: { fontFamily: fonts.sans, fontSize: 13, color: colors.clay, fontWeight: '600', lineHeight: 18 },
+  rejectActions: { flexDirection: 'row', gap: 10 },
 });

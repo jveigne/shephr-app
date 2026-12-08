@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 
 // Droits d'un nœud — lot « pro-plan » (plan docs/shephr/27_10_2026/01_Plan_Pro_Plan.md, contrat
@@ -212,8 +213,9 @@ export interface PersonalEntitlements {
 }
 
 /** `GET /api/church/entitlements/personal` — droits PERSONNELS du compte connecté. */
-export async function getPersonalEntitlements(): Promise<PersonalEntitlements> {
-  const { data } = await apiClient.get<PersonalEntitlements>('/api/church/entitlements/personal');
+export async function getPersonalEntitlements(config?: AxiosRequestConfig): Promise<PersonalEntitlements> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+  const { data } = await apiClient.get<PersonalEntitlements>('/api/church/entitlements/personal', config);
   return {
     codes: data?.codes ?? [],
     plans: (data?.plans ?? []).map((p: any) => ({

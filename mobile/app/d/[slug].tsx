@@ -8,7 +8,7 @@ import {
   Platform,
   Share,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
@@ -38,8 +38,11 @@ import {
   getReadDocument,
   markFullyCached,
   rememberDocument,
+  clearOpenReaderSlug,
+  setOpenReaderSlug,
 } from '@/services/documentReadCache';
 import { clearReturnTarget, rememberReturnTarget } from '@/services/returnTarget';
+import { getNetworkSnapshot } from '@/services/offline/network';
 import { webReaderUrl } from '@/constants/links';
 import { goBack } from '@/utils/navigation';
 import { notify } from '@/utils/dialogs';
@@ -97,8 +100,11 @@ type WallKind = 'login' | 'join';
 type Phase =
   | { kind: 'loading' }
   | { kind: 'gone' }
-  /** `detail` : cause technique (statut HTTP + code, ou message du lecteur natif), affichée en petit. */
-  | { kind: 'error'; offline: boolean; detail?: string }
+  /**
+   * `detail` : cause technique (statut HTTP + code, ou message du lecteur natif), affichée en petit. `evicted` :
+   * D-HL-33 (JP 08/12) — hors ligne, le PDF complet a été retiré par le budget de stockage (message propre).
+   */
+  | { kind: 'error'; offline: boolean; detail?: string; evicted?: boolean }
   | {
       kind: 'ready';
       /** `full` : document complet (rattaché ou `open`) ; `preview` : aperçu seul. */
@@ -124,11 +130,20 @@ function errorDetail(e: any): string {
   return `${msg.slice(0, 160)}${status2}`;
 }
 
+/**
+ * D-HL-33 (JP 08/12) — garde anti-chargement sans fin : un PDF téléchargé depuis le réseau dont le chargement ne
+ * progresse plus depuis 30 s, réseau absent, se termine par le message « hors ligne » (en ligne : aucune limite).
+ */
+const PDF_STALL_MS = 30_000;
+
 function DocumentReader({ slug, refParam }: { slug: string; refParam: string | null }) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
   const { ready, isAuthenticated, me, hasDocuments } = useAuth();
   const attached = isAuthenticated && isAttachedAccount(me);
+  // D-HL-27 (JP 07/12, lot OFF-5) : mémoire de lecture rangée PAR COMPTE (`documents.read`) ; sans session, rien n'est
+  // mémorisé (un visiteur ne lit jamais le PDF complet).
+  const ownerId = isAuthenticated ? (me?.id ?? null) : null;
 
   const [doc, setDoc] = useState<PublicDocument | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
@@ -144,6 +159,17 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
   const wallLogged = useRef<string | null>(null);
   // Le chargement le plus récent seul a le droit d'écrire l'état.
   const loadSeq = useRef(0);
+
+  // D-HL-33 (JP 08/12) : le document ouvert n'est jamais évincé par le budget ni purgé comme orphelin.
+  // Étape G : posé au premier plan, retiré seulement s'il porte encore CE slug (deux lecteurs empilés : fermer le
+  // second ne laisse pas le premier sans protection, il la reprend en revenant au premier plan).
+  useFocusEffect(
+    useCallback(() => {
+      if (!slug) return undefined;
+      setOpenReaderSlug(slug);
+      return () => clearOpenReaderSlug(slug);
+    }, [slug]),
+  );
 
   // Arrivée sans session : on retient le lien pour y revenir après connexion / inscription.
   useEffect(() => {
@@ -187,7 +213,7 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
   /** Document complet d'un compte rattaché : cache disque d'abord, `/file` sinon. */
   const fullPhase = useCallback(
     async (d: PublicDocument, skipCache: boolean): Promise<Phase> => {
-      const entry = skipCache ? null : await getReadDocument(d.slug);
+      const entry = skipCache ? null : await getReadDocument(ownerId, d.slug);
       if (entry?.fullVersion === d.version && isPdfReaderAvailable()) {
         // Contrat §5.1 : version en cache = version serveur → relue sans rappeler `/file`.
         return {
@@ -209,7 +235,7 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
         wall: null,
       };
     },
-    [],
+    [ownerId],
   );
 
   const load = useCallback(
@@ -224,6 +250,31 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
       setPage(1);
       setPages(null);
 
+      /** Hors ligne : un document déjà lu EN ENTIER sur cet appareil se relit (D-DOC-13). */
+      const fromDevice = async (): Promise<Phase | null> => {
+        const entry = await getReadDocument(ownerId, slug);
+        if (entry && attached && entry.fullVersion === entry.doc.version && isPdfReaderAvailable()) {
+          setDoc(entry.doc);
+          return {
+            kind: 'ready',
+            mode: 'full',
+            source: { uri: '', cache: true, cacheFileName: fullCacheFileName(slug, entry.doc.version) },
+            fromCacheOnly: true,
+            fullVersion: entry.doc.version,
+            wall: null,
+          };
+        }
+        return null;
+      };
+
+      // D-HL-27 / RG-HL-40 (JP 07/12, lot OFF-5) : réseau absent ou dégradé (RG-HL-35) → pas d'attente du délai de la
+      // fiche, le PDF complet gardé s'ouvre tout de suite (sinon on tente quand même le réseau).
+      if (!opts?.skipCache && !getNetworkSnapshot().online) {
+        const local = await fromDevice();
+        if (seq !== loadSeq.current) return;
+        if (local) return apply(local);
+      }
+
       let d: PublicDocument;
       try {
         d = await getPublicDocument(slug);
@@ -231,37 +282,23 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
         if (seq !== loadSeq.current) return;
         if (isDocumentGone(e)) return apply({ kind: 'gone' });
         if (!e?.response) {
-          // Hors ligne : un document déjà lu EN ENTIER sur cet appareil se relit (D-DOC-13).
-          const entry = await getReadDocument(slug);
-          if (
-            entry &&
-            attached &&
-            entry.fullVersion === entry.doc.version &&
-            isPdfReaderAvailable()
-          ) {
-            setDoc(entry.doc);
-            return apply({
-              kind: 'ready',
-              mode: 'full',
-              source: {
-                uri: '',
-                cache: true,
-                cacheFileName: fullCacheFileName(slug, entry.doc.version),
-              },
-              fromCacheOnly: true,
-              fullVersion: entry.doc.version,
-              wall: null,
-            });
-          }
+          const local = await fromDevice();
+          if (local) return apply(local);
+          const entry = await getReadDocument(ownerId, slug);
           if (entry) setDoc(entry.doc);
-          return apply({ kind: 'error', offline: true });
+          // D-HL-33 (JP 08/12) : retiré du téléphone par le budget de stockage → message dédié.
+          return apply({
+            kind: 'error',
+            offline: true,
+            evicted: !!entry && entry.fullVersion == null && entry.evictedForSpace === true,
+          });
         }
         console.warn('[documents] fiche', errorDetail(e));
         return apply({ kind: 'error', offline: false, detail: errorDetail(e) });
       }
       if (seq !== loadSeq.current) return;
       setDoc(d);
-      void rememberDocument(d);
+      void rememberDocument(ownerId, d);
       if (openLogged.current !== slug) {
         openLogged.current = slug;
         void logDocumentEvent(slug, 'OPEN', refParam);
@@ -285,7 +322,7 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
         return apply({ kind: 'error', offline: !e?.response, detail: errorDetail(e) });
       }
     },
-    [ready, slug, attached, isAuthenticated, refParam, previewPhase, fullPhase],
+    [ready, slug, attached, isAuthenticated, ownerId, refParam, previewPhase, fullPhase],
   );
 
   // Rechargé quand la session change : retour de la connexion ou du rattachement sur cet écran.
@@ -293,10 +330,49 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
     void load();
   }, [load]);
 
+  // D-HL-33 (JP 08/12) — garde anti-chargement sans fin (PDF_STALL_MS) : réarmée à chaque progression, levée à la fin
+  // du chargement ; ne conclut « hors ligne » que si le réseau manque vraiment, sinon elle se réarme.
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stallSeq = useRef<number | null>(null);
+  const clearStall = useCallback(() => {
+    if (stallTimer.current) clearTimeout(stallTimer.current);
+    stallTimer.current = null;
+  }, []);
+  const armStall = useCallback(() => {
+    clearStall();
+    const seq = loadSeq.current;
+    const tick = () => {
+      if (seq !== loadSeq.current || stallSeq.current !== seq) return;
+      if (getNetworkSnapshot().online === false) {
+        stallTimer.current = null;
+        setPhase((p) => (p.kind === 'ready' && seq === loadSeq.current ? { kind: 'error', offline: true } : p));
+        return;
+      }
+      stallTimer.current = setTimeout(tick, PDF_STALL_MS);
+    };
+    stallTimer.current = setTimeout(tick, PDF_STALL_MS);
+  }, [clearStall]);
+  const downloading_ = phase.kind === 'ready' && !phase.fromCacheOnly && !!phase.source.uri;
+  useEffect(() => {
+    if (!downloading_) {
+      stallSeq.current = null;
+      clearStall();
+      return;
+    }
+    stallSeq.current = loadSeq.current;
+    armStall();
+    return clearStall;
+  }, [downloading_, phase, armStall, clearStall]);
+  const onLoadProgress = () => {
+    if (stallSeq.current === loadSeq.current && stallTimer.current) armStall();
+  };
+
   const onLoadComplete = (n: number) => {
+    stallSeq.current = null;
+    clearStall();
     setPages(n);
     if (phase.kind === 'ready' && phase.mode === 'full' && phase.fullVersion != null && !doc?.open) {
-      void markFullyCached(slug, phase.fullVersion);
+      void markFullyCached(ownerId, slug, phase.fullVersion);
     }
     if (n <= 1) reachEnd();
   };
@@ -321,10 +397,11 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
     console.warn('[documents] lecteur PDF', errorDetail(e));
     // Cache disque purgé par le système : on ne le promet plus et on redemande le fichier.
     if (phase.kind === 'ready' && phase.fromCacheOnly) {
-      void forgetFullCache(slug).then(() => load({ skipCache: true }));
+      void forgetFullCache(ownerId, slug).then(() => load({ skipCache: true }));
       return;
     }
-    setPhase({ kind: 'error', offline: false, detail: errorDetail(e) });
+    // D-HL-33 (JP 08/12) : téléchargement interrompu faute de réseau → message « hors ligne », pas « échec ».
+    setPhase({ kind: 'error', offline: getNetworkSnapshot().online === false, detail: errorDetail(e) });
   };
 
   /** RG-SHARE-01/03 : journal `SHARE` d'abord (→ lien `?r=`), repli sur le lien sans `r`. */
@@ -483,7 +560,11 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
                 color={colors.ink3}
               />
               <Text style={styles.stateBody}>
-                {phase.offline ? t('documents.reader.offline') : t('documents.reader.loadFailed')}
+                {phase.offline
+                  ? phase.evicted
+                    ? t('offline.storage.pdfEvicted')
+                    : t('documents.reader.offline')
+                  : t('documents.reader.loadFailed')}
               </Text>
               {!!phase.detail && <Text style={styles.stateDetail}>{phase.detail}</Text>}
               <Button
@@ -520,6 +601,7 @@ function DocumentReader({ slug, refParam }: { slug: string; refParam: string | n
             <PdfReader
               source={phase.source}
               onLoadComplete={onLoadComplete}
+              onLoadProgress={onLoadProgress}
               onPageChanged={onPageChanged}
               onError={onPdfError}
             />

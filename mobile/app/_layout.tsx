@@ -23,8 +23,8 @@ import { StatusBar } from 'expo-status-bar';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 import PushBridge from '@/components/push/PushBridge';
-import EventQueueSync from '@/components/EventQueueSync';
-import TeachingProgressSync from '@/components/TeachingProgressSync';
+import OfflineSync from '@/components/OfflineSync';
+import OfflineBanner from '@/components/OfflineBanner';
 import { loadContactSettings } from '@/services/contactApi';
 import { configureGoogleSignIn } from '@/services/socialSignIn';
 
@@ -85,11 +85,13 @@ export default function RootLayout() {
                 il ne bloque JAMAIS le démarrage — sans clé APNs ni `google-services.json`,
                 l'application s'ouvre et la file in-app fonctionne à l'identique. */}
             <PushBridge />
-            {/* Lot E6 (14/10) — vidage de la file hors-ligne des déclarations d'action
-                (RG-ACT-08) : démarrage, retour au premier plan, retour du réseau. Ne rend rien. */}
-            <EventQueueSync />
-            {/* Lot FIN (JP 06/11) — vidage de la file d'avancement des enseignements, mêmes déclencheurs. Ne rend rien. */}
-            <TeachingProgressSync />
+            {/* D-HL-11 (JP 07/12, lot OFF-0) — orchestrateur hors ligne : envois puis téléchargements, au démarrage,
+                au retour au premier plan, au retour du réseau. Ne rend rien. D-HL-15 : il remplace l'ancien
+                `EventQueueSync` du lot E6 (14/10, RG-ACT-08) et le `TeachingProgressSync` du lot FIN. */}
+            <OfflineSync />
+            {/* D-HL-11 — bandeau global « Hors ligne… / Synchronisation… » AU-DESSUS du Stack : visible sur tous les
+                écrans, onglets et `study/*` compris ; il prend l'encart haut quand il est affiché. */}
+            <OfflineBanner>
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#E8DCC4' } }}>
               <Stack.Screen name="index" />
               <Stack.Screen name="(auth)" />
@@ -139,13 +141,18 @@ export default function RootLayout() {
               <Stack.Screen name="study/session/[id]" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="study/results/[id]" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="study/progress" options={{ animation: 'slide_from_right' }} />
+              {/* D-HL-01 / D-HL-08 (JP 07/12, lot OFF-1) : copie ou séance née sur le téléphone (hors ligne). */}
+              <Stack.Screen name="study/local/[clientId]" options={{ animation: 'slide_from_right' }} />
               {/* Enseignements individuels (lot FIN, D-FIN-12 / D-FIN-13, JP 06/11) : tuile, parcours, chapitre. */}
               <Stack.Screen name="teaching/index" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="teaching/course/[id]" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="teaching/chapter/[id]" options={{ animation: 'slide_from_right' }} />
               {/* D-OFF-10 (JP 27/10) : l'écran « Mes factures » (lot ABO5) est retiré — aucun
                   montant dans l'app ; factures par email (PDF) et sur le web « Mes abonnements ». */}
+              {/* D-HL-11 (JP 07/12) : écran « Synchronisation / Non synchronisé », ouvert par le bandeau. */}
+              <Stack.Screen name="sync" options={{ animation: 'slide_from_right' }} />
             </Stack>
+            </OfflineBanner>
           </AuthProvider>
         </LanguageProvider>
       </GestureHandlerRootView>

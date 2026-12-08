@@ -30,6 +30,8 @@ export interface PdfReaderProps {
   onLoadComplete?: (numberOfPages: number) => void;
   onPageChanged?: (page: number, numberOfPages: number) => void;
   onError?: (error: unknown) => void;
+  /** D-HL-33 (JP 08/12) : progression du téléchargement (0..1), pour la garde anti-chargement sans fin du lecteur. */
+  onLoadProgress?: (percent: number) => void;
 }
 
 type PdfComponent = React.ComponentType<Record<string, unknown>>;
@@ -52,7 +54,14 @@ export function isPdfReaderAvailable(): boolean {
   return NativePdf != null;
 }
 
-export default function PdfReader({ source, style, onLoadComplete, onPageChanged, onError }: PdfReaderProps) {
+export default function PdfReader({
+  source,
+  style,
+  onLoadComplete,
+  onPageChanged,
+  onError,
+  onLoadProgress,
+}: PdfReaderProps) {
   if (!NativePdf) return <View style={[styles.fill, style]} />;
   return (
     <NativePdf
@@ -70,6 +79,7 @@ export default function PdfReader({ source, style, onLoadComplete, onPageChanged
       onLoadComplete={(n: number) => onLoadComplete?.(n)}
       onPageChanged={(page: number, n: number) => onPageChanged?.(page, n)}
       onError={(e: unknown) => onError?.(e)}
+      onLoadProgress={(percent: number) => onLoadProgress?.(percent)}
     />
   );
 }

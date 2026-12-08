@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, RefreshControl, ActivityIndicator, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
@@ -17,40 +17,61 @@ import {
   type GlobalSummary,
   type NationStatus,
 } from '@/services/goalsApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { useOutbox } from '@/services/offline/outbox';
+import { GOALS_ACTIVE_MAX_AGE_MS, GOALS_ACTIVE_RESOURCE } from '@/services/offline/goalsLocal';
+import {
+  LEAD_AGE_MID,
+  leadGoalsGlobal,
+  leadGoalsNations,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /**
  * Lot V1 — vues ministère-large mobile : « Présentation générale » (LEADER, lecture) et
  * « Secrétariat » (SECRETARIAT/SUPER_ADMIN — mêmes chiffres + deadline mise en avant ;
  * la gestion deadline/années se fait sur le web). Drill simplifié : totaux + nations.
+ *
+ * D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — But (`goals.active`), totaux et nations (`lead.goals.global|nations.{année}`,
+ * année courante préchargée) ; hors ligne « Données du … », une année jamais consultée dit « Pas encore enregistré… ».
  */
 export default function GoalsMinistryOverview({ secretariat }: { secretariat: boolean }) {
   const { t } = useLanguage();
-  const [goal, setGoal] = useState<ActiveGoal | null>(null);
-  const [summary, setSummary] = useState<GlobalSummary | null>(null);
-  const [nations, setNations] = useState<NationStatus[]>([]);
+  const { online } = useNetworkStatus();
+  const pendingWrites = useOutbox().pending.length > 0;
+  const goalRes = useOfflineResource<ActiveGoal>(GOALS_ACTIVE_RESOURCE, ({ timeout }) => getActiveGoal({ timeout }), {
+    maxAgeMs: GOALS_ACTIVE_MAX_AGE_MS,
+  });
+  const goal = goalRes.data;
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const year = selectedYear ?? goal?.currentYear ?? null;
 
-  const load = useCallback(async (y: number | null) => {
-    const g = await getActiveGoal();
-    setGoal(g);
-    const effective = y ?? g.currentYear;
-    const [s, n] = await Promise.allSettled([getGlobalSummary(effective), getNations(effective)]);
-    setSummary(s.status === 'fulfilled' ? s.value : null);
-    setNations(n.status === 'fulfilled' ? n.value.nations : []);
-  }, []);
-
-  useEffect(() => {
-    setLoading(true);
-    load(selectedYear).finally(() => setLoading(false));
-  }, [selectedYear, load]);
+  const summaryRes = useLeadResource<GlobalSummary>(
+    year != null ? leadGoalsGlobal(year) : null,
+    ({ timeout }) => getGlobalSummary(year ?? undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
+  );
+  const nationsRes = useLeadResource<{ deadlinePast: boolean; nations: NationStatus[] }>(
+    year != null ? leadGoalsNations(year) : null,
+    ({ timeout }) => getNations(year ?? undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
+  );
+  const summary = summaryRes.data;
+  const nations = nationsRes.data?.nations ?? [];
+  const loading = online && (goalRes.loading || summaryRes.loading);
+  const offlineLine = useLeadOfflineLine(goal ? summaryRes : goalRes);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    try { await load(selectedYear); } finally { setRefreshing(false); }
+    try {
+      await Promise.allSettled([goalRes.refresh(), summaryRes.refresh(), nationsRes.refresh()]);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const currency = goal?.defaultCurrency ?? 'EUR';
@@ -70,6 +91,8 @@ export default function GoalsMinistryOverview({ secretariat }: { secretariat: bo
         </Text>
       </View>
       <Text style={styles.subtitle}>{goalName(goal)}</Text>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
+      {pendingWrites && !!summary && <Text style={styles.savedAt}>{t('offline.lead.pendingNotCounted')}</Text>}
 
       {years.length > 0 && year != null && (
         <View style={styles.yearRow}>
@@ -165,6 +188,7 @@ export default function GoalsMinistryOverview({ secretariat }: { secretariat: bo
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   viewChip: {
     alignSelf: 'flex-start',
     backgroundColor: colors.earthDeep + '1F',

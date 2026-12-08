@@ -1,6 +1,6 @@
-import React, { Children, useCallback, useEffect, useState } from 'react';
+import React, { Children, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, RefreshControl, Linking, Platform } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode } from 'react';
 import ScreenShell from '@/components/ScreenShell';
@@ -16,14 +16,15 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useCityFollowUp } from '@/hooks/useCityFollowUp';
 import { useTeachingHub, type TeachingResume } from '@/hooks/useTeachingHub';
 import { cityOpen } from '@/utils/cityFollowUp';
+import { useNetworkStatus } from '@/services/offline/network';
+import { LEAD_AGE_MID, LEAD_HOME_DONATIONS, useLeadOfflineLine, useLeadResource } from '@/services/offline/leadCache';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 export default function HomeScreen() {
   const { me, isLeader, isTreasurer, hasGoals, hasDonations, hasEvents, hasMemberCare, hasAssembly } = useAuth();
   const { t } = useLanguage();
-  const [summary, setSummary] = useState<DonationSummary | null>(null);
-  const [summaryFailed, setSummaryFailed] = useState(false);
+  const { online } = useNetworkStatus();
   const [refreshing, setRefreshing] = useState(false);
   const attached = isAttachedAccount(me);
   // Contrat FIN §11.1 et maquette de l'accueil (JP 06/11) : compte non rattaché = Cantiques, Créer et « Rejoindre » seuls.
@@ -39,30 +40,24 @@ export default function HomeScreen() {
   const citiesLocked = cities.length > 0 && !cities.some(cityOpen);
 
   // `hasDonations` arrive après coup (les modules accessibles sont chargés en asynchrone après le
-  // token) : il DOIT être en dépendance, sinon `load` reste figé sur la valeur `false` du 1er rendu
-  // et les données de dons ne se chargent jamais.
-  const load = useCallback(async () => {
-    if (!hasDonations) return; // module Dons non couvert par un abonnement : rien à charger
-    // `listDonations` n'est plus appelé ici depuis le retrait de « Dons récents » (15/09) :
-    // l'accueil n'a plus besoin que du résumé du mois.
-    const [s] = await Promise.allSettled([getSummary()]);
-    // Défaut B (14/09) : `/donations/stats/summary` était réservé aux dirigeants ; le 403 était
-    // avalé ici et le bloc affichait « 0 » à un fidèle qui avait pourtant déclaré. Depuis le lot
-    // T2 l'endpoint est ouvert à tout membre abonné, SCOPÉ SUR SES PROPRES DONS (périmètre de
-    // trésorerie s'il est trésorier). Un échec résiduel se dit désormais à l'écran.
-    if (s.status === 'fulfilled') setSummary(s.value);
-    setSummaryFailed(s.status === 'rejected');
-  }, [hasDonations]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
+  // token) : le hook se réactive dès qu'il passe à vrai (module Dons non couvert : rien à charger).
+  // `listDonations` n'est plus appelé ici depuis le retrait de « Dons récents » (15/09) :
+  // l'accueil n'a plus besoin que du résumé du mois.
+  // D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — le résumé gardé (`lead.home.donations`, préchargé par `lead.pack`)
+  // s'affiche tout de suite, relu au focus avec du réseau ; hors ligne « Données du … ».
+  const summaryRes = useLeadResource<DonationSummary>(
+    showDonations ? LEAD_HOME_DONATIONS : null,
+    ({ timeout }) => getSummary(undefined, undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
   );
+  const summary = summaryRes.data;
+  // Défaut B (14/09) : `/donations/stats/summary` était réservé aux dirigeants ; le 403 était
+  // avalé ici et le bloc affichait « 0 » à un fidèle qui avait pourtant déclaré. Depuis le lot
+  // T2 l'endpoint est ouvert à tout membre abonné, SCOPÉ SUR SES PROPRES DONS (périmètre de
+  // trésorerie s'il est trésorier). Un échec résiduel se dit désormais à l'écran.
+  const summaryFailed = !summary && !!summaryRes.error && online;
+  const summaryLine = useLeadOfflineLine(showDonations ? summaryRes : null);
+  const load = summaryRes.refresh;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -259,8 +254,11 @@ export default function HomeScreen() {
           <Label style={{ color: colors.white }}>{t('dashboard.thisMonth')}</Label>
           <Ionicons name="chevron-forward" size={18} color={colors.white} />
         </View>
+        {!!summaryLine && <Text style={styles.heroEmpty}>{summaryLine}</Text>}
         {summaryFailed ? (
           <Text style={styles.heroEmpty}>{t('dashboard.summaryUnavailable')}</Text>
+        ) : !summary ? (
+          null
         ) : monthLines.length === 0 ? (
           <Text style={styles.heroEmpty}>{t('dashboard.noneThisMonth')}</Text>
         ) : (

@@ -1410,7 +1410,6 @@
       "unarchive": "Restore",
       "deleteConfirm": "Delete {{name}}?",
       "saved": "Person saved",
-      "created": "Person added",
       "deleted": "Person deleted",
       "manageCount": "People without the app ({{count}})",
       "editTitle": "Edit person",
@@ -1455,9 +1454,7 @@
       "SERVICE_UNAVAILABLE": "The service is temporarily unavailable. Please try again in a moment.",
       "MODULE_ACCESS_DENIED": "The Events module is no longer available for your ministry.",
       "eventGone": "This event no longer exists: it may have been deleted.",
-      "actionDenied": "You are not, or no longer, allowed to do this on this event.",
-      "planDenied": "You cannot schedule an event there: it is outside your perimeter.",
-      "notFoundOnEdit": "The event, its type or its node no longer exists. Reopen the event."
+      "actionDenied": "You are not, or no longer, allowed to do this on this event."
     },
     "declare": {
       "kicker": "Evangelism",
@@ -1492,11 +1489,6 @@
       "submit": "Save",
       "footnote": "Your action counts as soon as it is saved, with no approval. Without a network, it is kept on your phone and sent as soon as the connection returns.",
       "successTitle": "Action recorded 🙏",
-      "successFor": "It is recorded for {{name}}.",
-      "successQueued": "No network for now: it is kept on your phone and will be sent automatically as soon as the connection returns.",
-      "successQueuedSlow": "The server did not answer in time: it is kept on your phone and will be resent automatically, with no risk of duplicates.",
-      "successQueuedSession": "Your session has expired: it is kept on your phone and will be sent once you sign in again.",
-      "successQueuedDeferred": "It could not be sent just now: it is kept on your phone and will be resent automatically.",
       "another": "Record another action",
       "finish": "Done"
     },
@@ -1509,13 +1501,9 @@
       "countedHint": "Completed actions of an evangelism type are counted.",
       "rejectedTitle": "Not recorded",
       "rejected": "Refused",
-      "dismiss": "Remove",
       "pendingTitle_one": "{{count}} waiting to sync",
       "pendingTitle_other": "{{count}} waiting to sync",
       "pending": "Waiting to sync",
-      "pendingSessionExpired": "Session expired: sign in again to send it.",
-      "pendingModuleDenied": "The Events module is no longer available: it will be sent if it is reactivated.",
-      "pendingRetrying": "Not sent yet: it will be retried automatically.",
       "syncNow": "Send now",
       "savedTitle": "Recorded",
       "empty": "You have not recorded or scheduled any action yet.",
@@ -1651,17 +1639,13 @@
       "readOnly": "Read-only: you cannot change this event.",
       "markDone": "Mark as done",
       "markDoneIntro": "Enter what happened — everything is optional. A field left empty keeps its value.",
-      "markedDone": "Event marked as done.",
       "notYetHeld": "Available from the event date onwards.",
       "cancel": "Cancel the event",
       "cancelTitle": "Cancel the event?",
       "cancelConfirm": "It will stay visible in the history, marked “Cancelled”. This cannot be undone.",
-      "cancelled": "Event cancelled.",
       "deleteTitle": "Delete the event?",
       "deleteConfirm": "It will disappear from the calendar and the list.",
       "deleteConfirmCounted": "It will disappear from the calendar and be removed from the statistics.",
-      "deleted": "Event deleted.",
-      "updated": "Changes saved.",
       "flag": "Mark “to verify”",
       "unflag": "Remove “to verify”",
       "flagged": "Marked “to verify”.",
@@ -1983,7 +1967,13 @@
       "STUDY_HISTORY_DUPLICATE_PERSON": "The same person has two scores for one lesson.",
       "STUDY_SESSION_NOT_HISTORICAL": "Only a session entered as past progress can be deleted.",
       "GUEST_NOT_IN_ASSEMBLY": "This person does not belong to this assembly.",
-      "GUEST_ARCHIVED": "This person is archived."
+      "GUEST_ARCHIVED": "This person is archived.",
+      "STUDY_OFFLINE_INVALID_ITEM": "Incomplete data sent.",
+      "STUDY_OFFLINE_DATE_INVALID": "Meeting date refused: check the phone's date and time.",
+      "STUDY_OFFLINE_SESSION_DELETED": "The session was cancelled or deleted by a leader.",
+      "STUDY_OFFLINE_SESSION_MISMATCH": "These answers do not match the given session.",
+      "STUDY_OFFLINE_DEFERRED": "Another session is still open in the assembly: will be sent when yours is finished.",
+      "STUDY_OFFLINE_NOT_PENDING": "This session no longer needs confirming."
     },
     "language": {
       "FR": "FR",
@@ -2121,7 +2111,63 @@
     "deleteHistoricalConfirm": "Delete the past entry for lesson {{lesson}}? The scores entered will be deleted.",
     "historicalDeleted": "Past entry deleted",
     "withoutAppBadge": "Without the app",
-    "withoutAppSection": "Without the app"
+    "withoutAppSection": "Without the app",
+    "offline": {
+      "pickLesson": "Choose the lesson",
+      "pickLessonHint": "Can't see the session? Choose the lesson your leader announced: your answers will be linked to today's session.",
+      "nextLesson": "Next lesson",
+      "meetingDate": "Meeting of {{date}}",
+      "memberStartCorrection": "Start the correction",
+      "memberStartCorrectionConfirm": "Has your leader announced the correction? You will no longer be able to change your answers.",
+      "stopAfter": "Up to which question did the session go?",
+      "closeCopy": "Finish",
+      "provisional": "Provisional score: {{score}} / {{max}}",
+      "provisionalHint": "Calculated on this phone. The official score will arrive after syncing.",
+      "serverScore": "Recorded score: {{score}} / {{max}}",
+      "waiting": "Waiting to sync",
+      "synced": "Synced",
+      "savedLocally": "Saved on this phone",
+      "ignored_one": "{{count}} answer outside the session was not counted.",
+      "ignored_other": "{{count}} answers outside the session were not counted.",
+      "myOfflineTitle": "My sessions on this phone",
+      "unconfirmedTitle": "Sessions reported by members",
+      "unconfirmedHint": "Members answered offline for a lesson your phone did not send. Confirm the session took place, or delete it.",
+      "unconfirmedBadge": "To confirm",
+      "offlineBadge": "Offline",
+      "copies_one": "{{count}} copy",
+      "copies_other": "{{count}} copies",
+      "confirm": "Confirm",
+      "confirmDone": "Session confirmed",
+      "delete": "Delete",
+      "deleteConfirm": "Delete this session and the members' answers?",
+      "deleted": "Session deleted",
+      "leaderOfflineNotice": "Offline: the session is on your phone. Members choose the same lesson on theirs; everything will be merged when syncing.",
+      "oneSessionPerDay": "Offline, only one session per lesson per day. Open today's session?",
+      "alreadyOpenOffline": "A session is already in progress in this assembly ({{lesson}}). Finish it first.",
+      "openCurrent": "Open the current session",
+      "cancelNeedsNetwork": "This session has already been sent: cancelling it needs a connection.",
+      "paperOfflineHint": "Scores will be sent with the session.",
+      "noPackage": "The Bertoua Message is not on this phone yet. Open the app once with a connection to download it.",
+      "answersFrozen": "Correction started: your answers are locked.",
+      "lessonsTitle": "Assembly lessons",
+      "offlineCopy": "Answers made on this phone",
+      "rangeAll": "The whole lesson",
+      "paperTitle": "Paper copies",
+      "paperScorePlaceholder": "Score",
+      "paperInvalid": "Invalid score: a number between 0 and {{max}}, two decimals at most.",
+      "paperNoPeople": "The assembly's people list is not on this phone yet.",
+      "paperSave": "Save",
+      "paperRemove": "Remove",
+      "notFound": "This session is no longer on this phone.",
+      "rejected": "Not synced: {{reason}}",
+      "mySessionTitle": "My answers",
+      "pilotTitle": "Session on this phone",
+      "statusAnswering": "Answering",
+      "statusCorrecting": "Correction",
+      "statusClosed": "Finished",
+      "downloading": "Downloading…",
+      "unknownLesson": "Lesson unknown on this phone"
+    }
   },
   "offers": {
     "learnMore": "Learn more",
@@ -2248,6 +2294,216 @@
       "notFound": "This teaching is no longer available.",
       "offline": "Could not connect, and this content has not been opened on this device yet.",
       "loadFailed": "Could not load the progress."
+    }
+  },
+  "offline": {
+    "banner": {
+      "syncing": "Syncing…",
+      "pending_one": "Offline — {{count}} change waiting to sync",
+      "pending_other": "Offline — {{count}} changes waiting to sync",
+      "dataFrom": "Offline — data from {{date}}",
+      "noData": "Offline — no data saved on this phone yet",
+      "sessionExpired": "Session expired — sign in again to send your changes",
+      "rejected_one": "{{count}} change could not be synced — see details",
+      "rejected_other": "{{count}} changes could not be synced — see details",
+      "pendingOnline_one": "{{count}} change waiting to be sent",
+      "pendingOnline_other": "{{count}} changes waiting to be sent"
+    },
+    "dateAt": "{{date}} at {{time}}",
+    "onlineOnly": "Available with a connection",
+    "onlineOnlyHint": "This action needs a connection. Try again when you are back online.",
+    "savedAt": "Data from {{date}}",
+    "events": {
+      "kinds": {
+        "declare": "Declared action — {{type}} ({{date}})",
+        "plan": "Planned event — {{type}} ({{date}})",
+        "update": "Edit — {{title}}",
+        "done": "Marked as done — {{title}}",
+        "cancel": "Cancellation — {{title}}",
+        "delete": "Deletion — {{title}}",
+        "values": "Figures not applied — {{title}}"
+      },
+      "saved": "Saved on this phone — it will be sent as soon as there is a network.",
+      "pending": "Waiting to be sent",
+      "pendingEdit": "Change waiting to be sent",
+      "pendingDone": "Done — waiting to be sent",
+      "pendingCancel": "Cancellation waiting to be sent",
+      "pendingDelete": "Deletion waiting to be sent",
+      "notSent": "Not sent — {{reason}}",
+      "resend": "Send again",
+      "remove": "Remove",
+      "notYetSent": "Possible once this action has been sent.",
+      "errors": {
+        "EVENT_ALREADY_DONE": "Already marked as done elsewhere: your figures were not applied."
+      }
+    },
+    "assembly": {
+      "kinds": {
+        "guest": "Person without the app — {{name}}",
+        "meetingCreate": "Meeting report — {{unit}} ({{date}})",
+        "meetingUpdate": "Report edit — {{unit}} ({{date}})",
+        "meetingDelete": "Report deletion — {{unit}} ({{date}})",
+        "meetingGuests": "People not checked — {{unit}} ({{date}})"
+      },
+      "localDraft": "Saved on this phone — not sent yet",
+      "guestPending": "(pending)",
+      "guestSaved": "Saved on this phone — it will be sent as soon as there is a network.",
+      "notSent": "Not sent — {{reason}}",
+      "resend": "Send again",
+      "remove": "Discard my version",
+      "removeGuest": "Remove",
+      "conflict": "This report was changed elsewhere since your edit.",
+      "useServer": "Use the server version",
+      "keepMine": "Keep my version",
+      "progressStale": "Server progress — your pending reports are not counted yet.",
+      "errors": {
+        "MEETING_CHANGED_SINCE": "Changed elsewhere since: nothing was overwritten.",
+        "MEETING_DELETED": "This report was deleted.",
+        "MEETING_CLIENT_ID_CONFLICT": "Inconsistent change, refused by the server.",
+        "GUEST_CLIENT_ID_CONFLICT": "Inconsistent change, refused by the server."
+      }
+    },
+    "goals": {
+      "kinds": {
+        "pledge": "Goal — {{category}} ({{year}})",
+        "progressAdd": "Progress — {{category}} ({{date}})",
+        "progressUpdate": "Progress correction — {{category}}",
+        "progressDelete": "Progress deletion — {{category}}",
+        "submit": "Submitting my goals ({{year}})"
+      },
+      "saved": "Saved on this phone — it will be sent as soon as there is a network.",
+      "pending": "Waiting to be sent",
+      "submittedPending": "Submitted — waiting to be sent",
+      "sending": "Sending — you can edit once the server has answered.",
+      "notSent": "Not sent — {{reason}}",
+      "resend": "Send again",
+      "remove": "Remove",
+      "localTitle": "Changes made on this phone",
+      "removeConfirm": "Permanently remove this change from this phone?",
+      "errors": {
+        "PROGRESS_CLIENT_ID_CONFLICT": "Inconsistent change, refused by the server.",
+        "PROGRESS_AMOUNT_REQUIRED": "Enter a value for this category.",
+        "PROGRESS_COUNT_REQUIRED": "Enter a value for this category."
+      }
+    },
+    "care": {
+      "kinds": {
+        "note": "Note — {{name}}",
+        "status": "Status — {{name}}: {{status}}"
+      },
+      "pending": "Change waiting to be sent",
+      "historyOnline": "History and attendance need a network.",
+      "notSent": "Not sent — {{reason}}",
+      "notSentShort": "Not sent — open the record",
+      "resend": "Send again",
+      "remove": "Remove",
+      "notOnPhone": "This record is not on this phone yet. Try again with a network.",
+      "listNotOnPhone": "The records are not on this phone yet. Try again with a network."
+    },
+    "teaching": {
+      "kinds": {
+        "progress": "Reading — {{chapter}}"
+      },
+      "pending": "Progress waiting to be sent",
+      "notSent": "Not sent — {{reason}}",
+      "notSentShort": "Progress not sent — open the chapter",
+      "resend": "Send again",
+      "remove": "Remove"
+    },
+    "documents": {
+      "availableOffline": "Available offline",
+      "listFrom": "Offline — list from {{date}}"
+    },
+    "lead": {
+      "notOnPhone": "Not saved on this phone yet — available with a network.",
+      "rightUnknown": "Your access has not been checked on this phone yet — available with a network.",
+      "pendingNotCounted": "Your entries waiting to be sent are not counted yet.",
+      "listFrom": "Offline — list from {{date}}"
+    },
+    "screen": {
+      "title": "Sync",
+      "lastSync": "Last full update: {{date}}",
+      "never": "Never updated on this phone",
+      "updateNow": "Update now",
+      "updating": "Updating…",
+      "needsNetwork": "A connection is needed to update.",
+      "sessionExpired": "Your session has expired. Sign in again with the same account and your changes will be sent.",
+      "signIn": "Sign in again",
+      "pendingTitle": "Waiting to be sent",
+      "pendingEmpty": "Everything has been sent.",
+      "waitingReason": "Will retry — {{reason}}",
+      "rejectedTitle": "Not synced",
+      "rejectedHint": "The server refused these changes. They stay here so you can read them: they were not saved.",
+      "reason": "Reason: {{reason}}",
+      "dismiss": "Remove",
+      "dismissConfirm": "Remove this change from the list? It will never be sent."
+    },
+    "storage": {
+      "title": "Storage",
+      "used": "Space used by Shephr offline: {{size}}",
+      "modules": {
+        "study": "The Bertoua Message",
+        "events": "Events",
+        "assembly": "Assembly life",
+        "goals": "Goals",
+        "care": "Member care",
+        "teaching": "Teaching",
+        "documents": "Documents",
+        "pilot": "Leadership (hierarchy, structure, members)",
+        "system": "Pending changes and settings"
+      },
+      "moduleLine": "{{module}}: {{size}}",
+      "pdfLine_one": "{{count}} document available offline — {{size}}",
+      "pdfLine_other": "{{count}} documents available offline — {{size}}",
+      "free": "Free space on the phone: {{size}}",
+      "freeUnknown": "Free space on the phone: unknown",
+      "level": {
+        "normal": "Offline keeps up to {{size}} of documents and courses.",
+        "reduced": "Low space: no more course preloading; saved documents and courses limited to {{size}}.",
+        "minimal": "Very low space: only the essentials are kept (Bertoua Message, entries, lists).",
+        "unknown": "Offline keeps up to {{size}} of documents and courses."
+      },
+      "pausedUntil": "Course preloading paused until {{date}}.",
+      "freeAction": "Free up space",
+      "freeTitle": "Free up space?",
+      "freeConfirm": "Read documents, preloaded courses and viewed details will be removed from this phone. Your pending entries and the Bertoua Message are kept.",
+      "freed": "{{size}} freed.",
+      "measuring": "Measuring…",
+      "pdfEvicted": "This document was removed from the phone to free up space. Connect to a network to open it.",
+      "units": {
+        "kb": "{{value}} KB",
+        "mb": "{{value}} MB",
+        "gb": "{{value}} GB"
+      },
+      "errors": {
+        "OFFLINE_DISK_READ": "Could not read the phone storage — retrying automatically."
+      }
+    },
+    "logout": {
+      "pendingWarning_one": "{{count}} change has not been sent yet. It will be sent the next time you sign in with this account; if another account signs in on this phone, it will be lost. Sign out?",
+      "pendingWarning_other": "{{count}} changes have not been sent yet. They will be sent the next time you sign in with this account; if another account signs in on this phone, they will be lost. Sign out?"
+    },
+    "kinds": {
+      "studyCopy": "My answers — {{lesson}} ({{date}})",
+      "studyPilot": "Session — {{lesson}} ({{date}})",
+      "studyCatchUp": "Catch-up — {{lesson}}",
+      "studyAnswers": "Answers not saved — {{lesson}} ({{date}})",
+      "studyPaperCopies": "Paper scores not saved — {{lesson}} ({{date}})"
+    },
+    "errors": {
+      "generic": "The server refused this change.",
+      "INVALID_REQUEST": "The server could not read this change.",
+      "SERVICE_UNAVAILABLE": "Server temporarily unavailable.",
+      "INTERNAL_ERROR": "Server error, will retry.",
+      "network": "No connection.",
+      "sessionExpired": "Session expired.",
+      "OFFLINE_WAITING_DEPENDENCY": "Waiting for another change to be sent.",
+      "OFFLINE_DEPENDENCY_REJECTED": "Something it depends on was refused.",
+      "RESOURCE_NOT_FOUND": "This item no longer exists on the server.",
+      "UNAUTHORIZED_ACCESS": "You are no longer allowed to make this change.",
+      "INVALID_SCOPE": "The place it was attached to is no longer valid.",
+      "INVALID_PERIOD": "The period is not valid.",
+      "MODULE_ACCESS_DENIED": "Access refused by the server (module or plan)."
     }
   }
 }

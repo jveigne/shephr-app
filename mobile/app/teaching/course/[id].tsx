@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,19 +20,16 @@ import {
   type TeachingCourseDetail,
   type TeachingLeaderSummary,
 } from '@/services/assemblyApi';
+import { readOwned, removeOwned, subscribeOwned, writeOwned } from '@/services/offline/ownedStore';
+import { getNetworkSnapshot } from '@/services/offline/network';
 import {
   applyPendingToCourse,
-  flushTeachingProgress,
-  readCachedCourse,
-  readPendingProgress,
-  removeCachedCourse,
-  writeCachedCourse,
-} from '@/services/teachingCache';
+  isTeachingPending,
+  teachingCourseResource,
+  teachingStore,
+} from '@/services/offline/teachingLocal';
 import { chapterShortLabel, chapterTitle, videoMinutes } from '@/utils/teaching';
 import { goBack } from '@/utils/navigation';
-
-/** Attente maximale du vidage de la file avant de relire le parcours. */
-const FLUSH_WAIT_MS = 2_000;
 
 /**
  * Parcours d'un enseignement — D-FIN-13 / D-FIN-14 (JP 06/11), maquette Enseignement, écran 2 : l'introduction et les
@@ -43,42 +40,52 @@ const FLUSH_WAIT_MS = 2_000;
  * résumé gratuit (totaux, aucun nom, P-FIN-1). Sans Caleb, le lien ouvre le verrou existant, jamais un toast : texte neutre,
  * aucun prix, bouton ni champ de code (D-OFF-09). Avec Caleb, il mène au suivi de la « Vie de mon leadership ».
  *
- * <p>Hors ligne (lot FIN, JP 06/11) : le dernier parcours connu reste ouvert, une panne n'efface rien.
- * Pas de react-query : useState + useFocusEffect.
+ * <p>Hors ligne (lot FIN, JP 06/11) : le dernier parcours connu reste ouvert, une panne n'efface rien. D-HL-26 (JP 07/12,
+ * lot OFF-5, contrat 07_12_2026/04 §8.2) : LOCAL D'ABORD — le parcours gardé (`teaching.course.{id}`, écrit aussi par la
+ * tâche `teaching.pack`) s'affiche sans attendre le réseau ; « J'ai terminé » encore en file est superposé
+ * (`teaching.local`) au lieu d'attendre un vidage de la file. Pas de react-query : useState + useFocusEffect.
  */
 export default function TeachingCourseScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const courseId = typeof id === 'string' ? id : '';
   const { t } = useLanguage();
-  const { me, token } = useAuth();
+  const { me } = useAuth();
   const userId = me?.id ?? null;
 
-  const [course, setCourse] = useState<TeachingCourseDetail | null>(null);
+  const [raw, setRaw] = useState<TeachingCourseDetail | null>(null);
   const [summary, setSummary] = useState<TeachingLeaderSummary | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'join' | 'gone' | 'error'>('loading');
   const [offline, setOffline] = useState(false);
   const [showLock, setShowLock] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const local = teachingStore.use();
+  const mineLocal = !!userId && local.ownerId === userId;
+
+  // D-HL-26 : ce qui attend encore le réseau est superposé au parcours (gardé ou reçu).
+  const course = useMemo(
+    () => (raw && mineLocal ? applyPendingToCourse(raw, local.value) : raw),
+    [raw, mineLocal, local.value],
+  );
 
   const load = useCallback(async () => {
     if (!userId || !courseId) return;
-    // Réseau lent : le dernier parcours connu s'affiche sans attendre, la réponse le remplace.
-    const known = await readCachedCourse(userId, courseId);
-    if (known) {
-      const shown = applyPendingToCourse(known, await readPendingProgress(userId));
-      setCourse((cur) => cur ?? shown);
+    const resource = teachingCourseResource(courseId);
+    // RG-HL-40 : le dernier parcours connu s'affiche sans attendre, la réponse le remplace.
+    const known = await readOwned<TeachingCourseDetail>(userId, resource);
+    if (known?.value) {
+      const value = known.value;
+      setRaw((cur) => cur ?? value);
       setStatus((cur) => (cur === 'loading' ? 'ready' : cur));
     }
-    // D'abord ce qui attend le réseau : le parcours relu doit voir la position et « J'ai terminé » du chapitre quitté.
-    // Borné : un réseau qui traîne ne retient pas l'écran, la file repartira d'elle-même.
-    await Promise.race([
-      flushTeachingProgress(userId, token),
-      new Promise((resolve) => setTimeout(resolve, FLUSH_WAIT_MS)),
-    ]);
+    if (!getNetworkSnapshot().netOnline) {
+      setOffline(true);
+      setStatus((cur) => (cur === 'loading' ? (known?.value ? 'ready' : 'error') : cur));
+      return;
+    }
     try {
       const fresh = await getTeachingCourse(courseId);
-      void writeCachedCourse(userId, fresh);
-      setCourse(applyPendingToCourse(fresh, await readPendingProgress(userId)));
+      void writeOwned(userId, resource, fresh);
+      setRaw(fresh);
       setStatus('ready');
       setOffline(false);
       setSummary(fresh.leaderBlock ? await getTeachingLeaderSummary(courseId).catch(() => null) : null);
@@ -90,17 +97,29 @@ export default function TeachingCourseScreen() {
       } else if (teachingErrorCode(e) === 'TEACHING_JOIN_REQUIRED') {
         setStatus('join');
       } else {
-        void removeCachedCourse(userId, courseId);
+        void removeOwned(userId, resource);
         setStatus('gone');
       }
     }
-  }, [userId, token, courseId]);
+  }, [userId, courseId]);
 
   useFocusEffect(
     useCallback(() => {
       void load();
     }, [load]),
   );
+
+  // Écho de la file (avancement accepté) ou tâche de préchargement : le parcours gardé change, l'écran suit.
+  useEffect(() => {
+    if (!userId || !courseId) return;
+    const resource = teachingCourseResource(courseId);
+    return subscribeOwned((owner, r) => {
+      if (owner !== userId || r !== resource) return;
+      void readOwned<TeachingCourseDetail>(userId, resource).then((env) => {
+        if (env?.value) setRaw(env.value);
+      });
+    });
+  }, [userId, courseId]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -215,6 +234,15 @@ export default function TeachingCourseScreen() {
                   key={c.id}
                   chapter={c}
                   current={c.id === course.nextChapterId && started}
+                  sync={
+                    !mineLocal
+                      ? null
+                      : local.value.chapters[c.id]?.rejected
+                        ? 'rejected'
+                        : isTeachingPending(local.value.chapters[c.id])
+                          ? 'pending'
+                          : null
+                  }
                   onPress={() => openChapter(c.id, false)}
                 />
               ))}
@@ -229,10 +257,13 @@ export default function TeachingCourseScreen() {
 function ChapterRow({
   chapter,
   current,
+  sync,
   onPress,
 }: {
   chapter: TeachingChapterSummary;
   current: boolean;
+  /** D-HL-26 : avancement encore sur le téléphone (en attente d'envoi, ou refusé — détail sur le chapitre). */
+  sync: 'pending' | 'rejected' | null;
   onPress: () => void;
 }) {
   const { t } = useLanguage();
@@ -263,6 +294,8 @@ function ChapterRow({
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[styles.rowTitle, !chapter.available && styles.rowTitleOff]}>{label}</Text>
         {!!meta && <Text style={styles.rowMeta}>{meta}</Text>}
+        {sync === 'pending' && <Text style={styles.rowSync}>{t('offline.teaching.pending')}</Text>}
+        {sync === 'rejected' && <Text style={styles.rowRejected}>{t('offline.teaching.notSentShort')}</Text>}
       </View>
     </Pressable>
   );
@@ -306,6 +339,8 @@ const styles = StyleSheet.create({
   rowTitle: { fontFamily: fonts.sans, fontSize: 13.5, lineHeight: 18, color: colors.ink },
   rowTitleOff: { color: colors.ink3 },
   rowMeta: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink2, marginTop: 2 },
+  rowSync: { fontFamily: fonts.sans, fontSize: 11, color: colors.ink3, marginTop: 2 },
+  rowRejected: { fontFamily: fonts.sans, fontSize: 11, color: colors.clay, marginTop: 2 },
   note: { fontFamily: fonts.sans, fontSize: 12, color: colors.ink3, marginTop: 6, lineHeight: 17 },
   leader: {
     marginTop: 12,

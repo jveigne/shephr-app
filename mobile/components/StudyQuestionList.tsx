@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -401,14 +401,11 @@ function AnswerInput({
   }
   if (isTextual(q)) {
     return (
-      <Field
+      <AnswerTextField
         value={a?.valueText ?? ''}
-        onChangeText={(v) => set({ valueText: v })}
+        onChange={(v) => set({ valueText: v })}
         placeholder={t('study.question.placeholder')}
         editable={!disabled}
-        multiline
-        textAlignVertical="top"
-        style={styles.textInput}
       />
     );
   }
@@ -696,6 +693,93 @@ export function StudyMemberActions({ actions, title }: { actions: string[] | nul
         </View>
       ))}
     </View>
+  );
+}
+
+/**
+ * Revue OFF-1 (JP 07/12) — champ texte d'une réponse : le texte affiché est un état LOCAL, synchrone, tant que le champ
+ * a le focus ; la valeur reçue (`value`) ne le remplace qu'en dehors de la frappe. Depuis D-HL-10, une réponse passe
+ * par l'enregistrement local (file sérialisée, écriture disque) : contrôlé directement par cette valeur en retard, le
+ * TextInput se faisait réécrire à chaque frappe (lettres perdues, espace finale effacée).
+ */
+const ANSWER_DEBOUNCE_MS = 400;
+
+function AnswerTextField({
+  value,
+  onChange,
+  placeholder,
+  editable,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  editable: boolean;
+}) {
+  const [text, setText] = useState(value);
+  const [focused, setFocused] = useState(false);
+  /** Frappe pas encore transmise (anti-rebond en cours). */
+  const [typing, setTyping] = useState(false);
+  /** Dernier texte transmis, pas encore revenu dans `value` (l'écriture locale est sérialisée). */
+  const [awaiting, setAwaiting] = useState<string | null>(null);
+  const [shown, setShown] = useState(value);
+  // Motif « état dérivé » de React (sans effet) : l'écho de notre propre envoi est reconnu ; une autre valeur reçue
+  // (amorce depuis le serveur, autre écran) n'est suivie qu'en dehors de la frappe.
+  if (awaiting !== null && value === awaiting) {
+    setAwaiting(null);
+    setShown(value);
+  } else if (value !== shown && !focused && !typing && awaiting === null) {
+    setShown(value);
+    setText(value);
+  }
+  /** Saisie pas encore transmise : une écriture disque par pause de frappe, pas par lettre. */
+  const pending = useRef<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+  /** Transmet la frappe en attente ; renvoie le texte transmis (null s'il n'y en avait pas). */
+  const flushRef = useRef((): string | null => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const v = pending.current;
+    pending.current = null;
+    if (v !== null) onChangeRef.current(v);
+    return v;
+  });
+  // Démontage (retour, changement d'écran) : la dernière frappe part quand même.
+  useEffect(() => {
+    const flush = flushRef.current;
+    return () => {
+      flush();
+    };
+  }, []);
+  const flushNow = () => {
+    const sent = flushRef.current();
+    if (sent !== null) setAwaiting(sent);
+    setTyping(false);
+  };
+  return (
+    <Field
+      value={text}
+      onChangeText={(v) => {
+        setText(v);
+        setTyping(true);
+        pending.current = v;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(flushNow, ANSWER_DEBOUNCE_MS);
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={() => {
+        setFocused(false);
+        flushNow();
+      }}
+      placeholder={placeholder}
+      editable={editable}
+      multiline
+      textAlignVertical="top"
+      style={styles.textInput}
+    />
   );
 }
 

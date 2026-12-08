@@ -24,9 +24,10 @@ import { goalCategoryMeta } from '@/constants/goalCategories';
 import { useGoalsData } from '@/hooks/useGoalsData';
 import { currencySymbol } from '@/utils/format';
 import { notify } from '@/utils/dialogs';
-import { saveMemberPledge, type PledgeResponse } from '@/services/goalsApi';
-
-const errMsg = (e: any, fallback: string) => e?.response?.data?.message ?? fallback;
+import type { PledgeResponse } from '@/services/goalsApi';
+import { GoalsLocalBlock, PendingPill } from '@/components/GoalCards';
+import { saveLocalPledge } from '@/services/offline/goalsLocal';
+import { useNetworkStatus } from '@/services/offline/network';
 
 /**
  * Saisie de MON engagement sur une catégorie — seul chemin d'écriture depuis le 16/08 (RG-BQ-01).
@@ -34,6 +35,10 @@ const errMsg = (e: any, fallback: string) => e?.response?.data?.message ?? fallb
  * <p>Les paramètres `scope` et `unitId` ont disparu : il n'existe plus d'engagement déclaré au nom
  * d'une assemblée, donc plus de variante à choisir. `POST /member/me/pledges` est un upsert :
  * un seul appel couvre création et modification.
+ *
+ * <p>D-HL-16 / D-HL-23 (JP 07/12, lot OFF-4) : l'engagement est d'abord ENREGISTRÉ SUR LE TÉLÉPHONE (`goals.local`)
+ * puis mis en file — l'écran n'attend jamais le serveur. `DEADLINE_PASSED`, `PLEDGE_LOCKED`… sont tranchés à l'envoi
+ * et deviennent « Non envoyé — {raison} » (bloc du bas, « Renvoyer » / « Retirer ») : rien n'est perdu en silence.
  */
 export default function PledgeEditScreen() {
   const { t } = useLanguage();
@@ -43,7 +48,8 @@ export default function PledgeEditScreen() {
     year?: string;
   }>();
   const year = yearParam ? Number(yearParam) : null;
-  const { goal, lines, loading, reload } = useGoalsData(year);
+  const { goal, lines, loading, localItems } = useGoalsData(year);
+  const { online } = useNetworkStatus();
 
   const line = lines.find((l) => l.category.id === categoryId) ?? null;
   const category = line?.category ?? null;
@@ -53,15 +59,21 @@ export default function PledgeEditScreen() {
   // neuf (pledge == null) est saisissable — le serveur tranchera (422 DEADLINE_PASSED le cas échéant).
   const editable = pledge == null || pledge.editable === true;
 
-  if (loading || !category) {
+  if (!category) {
+    // RG-HL-40 : indicateur seulement pendant une lecture ; hors ligne sans données → « Disponible avec du réseau ».
     return (
       <ScreenShell withTabBar={false}>
         <View style={{ alignItems: 'center', paddingTop: 80 }}>
-          <ActivityIndicator color={colors.moss} />
+          {loading || online ? (
+            <ActivityIndicator color={colors.moss} />
+          ) : (
+            <Text style={styles.footnote}>{t('offline.onlineOnly')}</Text>
+          )}
         </View>
       </ScreenShell>
     );
   }
+  const pledgeYear = year ?? goal?.currentYear ?? null;
 
   const meta = goalCategoryMeta(category.code);
 
@@ -80,6 +92,7 @@ export default function PledgeEditScreen() {
           </View>
           <Text style={styles.title}>{goalName(category)}</Text>
         </View>
+        {line?.pending && <PendingPill label={t('offline.goals.pending')} />}
 
         {locked && (
           <Card variant="tinted" style={styles.lockBanner}>
@@ -98,16 +111,19 @@ export default function PledgeEditScreen() {
 
         <TargetSection
           categoryId={category.id}
-          year={year ?? goal?.currentYear}
+          categoryName={goalName(category)}
+          year={pledgeYear}
+          online={online}
           unitType={category.unitType}
           unitLabel={category.unitLabel}
           currency={goal?.defaultCurrency ?? 'EUR'}
           pledge={pledge}
           editable={editable}
-          onSaved={async () => {
-            await reload();
-            goBack();
-          }}
+          onSaved={() => goBack()}
+        />
+
+        <GoalsLocalBlock
+          items={localItems.filter((o) => o.kind === 'goals.pledge' && o.value.categoryId === category.id)}
         />
       </ScreenShell>
     </KeyboardAvoidingView>
@@ -117,7 +133,9 @@ export default function PledgeEditScreen() {
 /** Saisie CURRENCY / COUNT (UC-DIR-09). La saisie de 0 est permise (pas d'engagement explicite). */
 function TargetSection({
   categoryId,
+  categoryName,
   year,
+  online,
   unitType,
   unitLabel,
   currency,
@@ -126,14 +144,16 @@ function TargetSection({
   onSaved,
 }: {
   categoryId: string;
-  year?: number;
+  categoryName: string;
+  year: number | null;
+  online: boolean;
   unitType: 'CURRENCY' | 'COUNT';
   unitLabel: string | null;
   currency: string;
   pledge: PledgeResponse | null;
   /** Server-driven (`PledgeResponse.editable`) — ne pas recalculer la fenêtre d'édition ici. */
   editable: boolean;
-  onSaved: () => Promise<void>;
+  onSaved: () => void;
 }) {
   const { t } = useLanguage();
   const isCurrency = unitType === 'CURRENCY';
@@ -147,23 +167,23 @@ function TargetSection({
       notify(t('common.appName'), t('pledge.invalidValue'));
       return;
     }
+    if (year == null) return;
     setSaving(true);
     try {
-      const payload = isCurrency ? { targetAmount: num } : { targetCount: Math.round(num) };
-      // Upsert côté serveur : un seul appel couvre création et modification.
-      await saveMemberPledge({ categoryId, year, ...payload });
-      await onSaved();
-    } catch (e: any) {
-      // ⚠ DEADLINE_PASSED reste levé (RG-BQ-07) ; PLEDGE_LOCKED renvoie vers le secrétariat.
-      const code = e?.response?.data?.error;
-      const known: Record<string, string> = {
-        DEADLINE_PASSED: t('errors.goals.DEADLINE_PASSED'),
-        PLEDGE_LOCKED: t('errors.goals.PLEDGE_LOCKED'),
-        YEAR_NOT_OPEN: t('errors.goals.YEAR_NOT_OPEN'),
-        NO_ASSEMBLY_ATTACHMENT: t('errors.goals.NO_ASSEMBLY_ATTACHMENT'),
-        CATEGORY_GOAL_MISMATCH: t('errors.goals.CATEGORY_GOAL_MISMATCH'),
-      };
-      notify(t('common.appName'), known[code] ?? errMsg(e, t('errors.saveFailed')));
+      // D-HL-16 (JP 07/12, lot OFF-4) : enregistré sur le téléphone puis mis en file (upsert serveur à l'envoi,
+      // `POST /member/me/pledges`). ⚠ DEADLINE_PASSED (RG-BQ-07), PLEDGE_LOCKED, YEAR_NOT_OPEN… sont tranchés par
+      // le serveur à l'envoi → « Non envoyé — {raison} » (`errors.goals.*`).
+      await saveLocalPledge({
+        year,
+        categoryId,
+        categoryName,
+        targetAmount: isCurrency ? num : null,
+        targetCount: isCurrency ? null : Math.round(num),
+      });
+      if (!online) notify(t('common.appName'), t('offline.goals.saved'));
+      onSaved();
+    } catch {
+      notify(t('common.appName'), t('errors.saveFailed'));
     } finally {
       setSaving(false);
     }

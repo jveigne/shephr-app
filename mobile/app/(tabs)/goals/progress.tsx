@@ -26,9 +26,8 @@ import { useGoalsData } from '@/hooks/useGoalsData';
 import { goalCategoryMeta } from '@/constants/goalCategories';
 import { currencySymbol, fmtAmount, fmtDateLong, toLocalDate } from '@/utils/format';
 import { confirmDialog, notify } from '@/utils/dialogs';
-import { addProgress } from '@/services/goalsApi';
-
-const errMsg = (e: any, fallback: string) => e?.response?.data?.message ?? fallback;
+import { addLocalProgress } from '@/services/offline/goalsLocal';
+import { useNetworkStatus } from '@/services/offline/network';
 
 export default function AddProgressScreen() {
   const { t } = useLanguage();
@@ -36,7 +35,8 @@ export default function AddProgressScreen() {
   // RG-BQ-01 (16/08) : on ne déclare l'état que de SES propres objectifs — les paramètres `scope`
   // et `unitId` ont disparu avec l'engagement d'assemblée.
   const { year: yearParam } = useLocalSearchParams<{ year?: string }>();
-  const { goal, lines, loading, reload } = useGoalsData(yearParam ? Number(yearParam) : null);
+  const { goal, lines, loading } = useGoalsData(yearParam ? Number(yearParam) : null);
+  const { online } = useNetworkStatus();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
@@ -57,27 +57,26 @@ export default function AddProgressScreen() {
     isCurrency ? fmtAmount(v, currency) : `${v} ${selected?.category.unitLabel ?? ''}`.trim();
 
   const doSave = async (num: number) => {
-    if (!selected?.pledge) return;
+    if (!selected?.pledge || year == null) return;
     setSaving(true);
     try {
-      await addProgress(selected.pledge.id, {
-        ...(isCurrency ? { amount: num } : { count: Math.round(num) }),
+      // D-HL-16 / D-HL-23 (JP 07/12, lot OFF-4) : enregistré sur le téléphone, puis mis en file avec son `clientId`
+      // (un rejeu ne crée jamais de doublon) et la date LOCALE de la saisie (G5 : jamais la date d'envoi). L'engagement
+      // peut être lui-même encore local (`l-…`) : l'envoi attend alors son acceptation (G2).
+      // ⚠ DEADLINE_PASSED (RG-BQ-07), YEAR_NOT_OPEN… sont tranchés par le serveur à l'envoi → « Non envoyé ».
+      await addLocalProgress({
+        year,
+        categoryId: selected.category.id,
+        categoryName: goalName(selected.category),
+        amount: isCurrency ? num : null,
+        count: isCurrency ? null : Math.round(num),
         progressDate: toLocalDate(date),
-        note: note.trim() || undefined,
+        note: note.trim() || null,
       });
-      await reload();
-      notify(t('common.appName'), t('progress.saved'));
+      notify(t('common.appName'), online ? t('progress.saved') : t('offline.goals.saved'));
       goBack();
-    } catch (e: any) {
-      // ⚠ DEADLINE_PASSED reste levé après la date limite (RG-BQ-07) — le secrétariat passe outre.
-      const code = e?.response?.data?.error;
-      const known: Record<string, string> = {
-        DEADLINE_PASSED: t('errors.goals.DEADLINE_PASSED'),
-        YEAR_NOT_OPEN: t('errors.goals.YEAR_NOT_OPEN'),
-        PROGRESS_AMOUNT_REQUIRED: t('errors.goals.PROGRESS_VALUE_REQUIRED'),
-        PROGRESS_COUNT_REQUIRED: t('errors.goals.PROGRESS_VALUE_REQUIRED'),
-      };
-      notify(t('common.appName'), known[code] ?? errMsg(e, t('errors.saveFailed')));
+    } catch {
+      notify(t('common.appName'), t('errors.saveFailed'));
     } finally {
       setSaving(false);
     }

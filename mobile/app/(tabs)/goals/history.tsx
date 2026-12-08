@@ -25,14 +25,9 @@ import { useGoalsData } from '@/hooks/useGoalsData';
 import { goalCategoryMeta } from '@/constants/goalCategories';
 import { currencySymbol, fmtAmount, fmtDate, parseLocalDate } from '@/utils/format';
 import { confirmDialog, notify } from '@/utils/dialogs';
-import {
-  deleteProgress,
-  updateProgress,
-  type GoalCategory,
-  type ProgressResponse,
-} from '@/services/goalsApi';
-
-const errMsg = (e: any, fallback: string) => e?.response?.data?.message ?? fallback;
+import type { GoalCategory, ProgressResponse } from '@/services/goalsApi';
+import { GoalsLocalBlock, GoalsSavedAt, PendingPill } from '@/components/GoalCards';
+import { deleteLocalProgress, updateLocalProgress } from '@/services/offline/goalsLocal';
 
 interface HistoryEntry {
   progress: ProgressResponse;
@@ -44,7 +39,9 @@ export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   // RG-BQ-01 (16/08) : historique de MES avancements — plus de `unitId` d'assemblée.
   const { year: yearParam } = useLocalSearchParams<{ year?: string }>();
-  const { goal, lines, progressByPledge, loading, reload } = useGoalsData(yearParam ? Number(yearParam) : null);
+  const { goal, lines, progressByPledge, loading, reload, pendingProgressIds, localItems, savedAt } = useGoalsData(
+    yearParam ? Number(yearParam) : null,
+  );
   const [filter, setFilter] = useState<string | null>(null);
   const [editing, setEditing] = useState<HistoryEntry | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,18 +81,20 @@ export default function HistoryScreen() {
   };
 
   const onDelete = async (entry: HistoryEntry) => {
+    if (year == null) return;
     const ok = await confirmDialog(t('historyScreen.deleteTitle'), t('historyScreen.deleteConfirm'), t('common.delete'), true);
     if (!ok) return;
     try {
-      await deleteProgress(entry.progress.id);
-      await reload();
-    } catch (e: any) {
-      // ⚠ DEADLINE_PASSED reste levé après la date limite (RG-BQ-07).
-      const code = e?.response?.data?.error;
-      notify(
-        t('common.appName'),
-        code === 'DEADLINE_PASSED' ? t('errors.goals.DEADLINE_PASSED') : errMsg(e, t('errors.deleteFailed')),
-      );
+      // D-HL-16 (JP 07/12, lot OFF-4) : suppression enregistrée sur le téléphone puis mise en file ; un ajout local
+      // jamais tenté est simplement retiré. ⚠ DEADLINE_PASSED (RG-BQ-07) est tranché à l'envoi → « Non envoyé ».
+      const res = await deleteLocalProgress(entry.progress.id, {
+        year,
+        categoryId: entry.category.id,
+        categoryName: goalName(entry.category),
+      });
+      if (res === 'sending') notify(t('common.appName'), t('offline.goals.sending'));
+    } catch {
+      notify(t('common.appName'), t('errors.deleteFailed'));
     }
   };
 
@@ -114,6 +113,7 @@ export default function HistoryScreen() {
       </View>
 
       <Text style={styles.title}>{t('historyScreen.title')}</Text>
+      <GoalsSavedAt savedAt={savedAt} />
       <Text style={styles.intro}>
         {t('historyScreen.intro')}
       </Text>
@@ -141,8 +141,10 @@ export default function HistoryScreen() {
           {visible.map((entry) => {
             const meta = goalCategoryMeta(entry.category.code);
             const p = entry.progress;
-            // Lot G2 : éditabilité server-driven (deadline de l'année) — plus de règle 24 h locale.
+            // Lot G2 : éditabilité server-driven (deadline de l'année) — plus de règle 24 h locale. Lot OFF-4 : un
+            // ajout local (`l-…`) porte `editable` = jamais tenté (contrat §7.3), calculé par la superposition.
             const editable = p.editable === true;
+            const pending = pendingProgressIds.has(p.id);
             const isCurrency = entry.category.unitType === 'CURRENCY';
             const valueText =
               p.amount != null && isCurrency
@@ -161,6 +163,7 @@ export default function HistoryScreen() {
                       {p.recordedByName ? ` · ${p.recordedByName}` : ''}
                     </Text>
                     {!!p.note && <Text style={styles.entryNote}>« {p.note} »</Text>}
+                    {pending && <PendingPill label={t('offline.goals.pending')} />}
                   </View>
                   {editable && (
                     <>
@@ -191,14 +194,14 @@ export default function HistoryScreen() {
           : ''}
       </Text>
 
+      <GoalsLocalBlock items={localItems.filter((o) => o.kind === 'goals.progress')} />
+
       <EditProgressModal
         entry={editing}
+        year={year}
         currency={currency}
         onClose={() => setEditing(null)}
-        onSaved={async () => {
-          setEditing(null);
-          await reload();
-        }}
+        onSaved={() => setEditing(null)}
       />
     </ScreenShell>
   );
@@ -206,14 +209,16 @@ export default function HistoryScreen() {
 
 function EditProgressModal({
   entry,
+  year,
   currency,
   onClose,
   onSaved,
 }: {
   entry: HistoryEntry | null;
+  year: number | null;
   currency: string;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: () => void;
 }) {
   const { t } = useLanguage();
   const [value, setValue] = useState('');
@@ -231,7 +236,7 @@ function EditProgressModal({
   }, [entry]);
 
   const onSubmit = async () => {
-    if (!entry) return;
+    if (!entry || year == null) return;
     const num = Number.parseFloat(value.replace(',', '.'));
     if (!Number.isFinite(num) || num <= 0) {
       notify(t('common.appName'), t('historyScreen.valuePositive'));
@@ -239,17 +244,20 @@ function EditProgressModal({
     }
     setSaving(true);
     try {
-      await updateProgress(entry.progress.id, {
-        ...(isCurrency ? { amount: num } : { count: Math.round(num) }),
-        note: note.trim() || undefined,
+      // D-HL-16 (JP 07/12, lot OFF-4) : correction enregistrée sur le téléphone puis mise en file (PATCH à l'envoi) ;
+      // un ajout local déjà tenté n'est pas modifiable avant la réponse du serveur (`offline.goals.sending`).
+      const res = await updateLocalProgress(entry.progress.id, {
+        year,
+        categoryId: entry.category.id,
+        categoryName: goalName(entry.category),
+        amount: isCurrency ? num : null,
+        count: isCurrency ? null : Math.round(num),
+        note: note.trim() || null,
       });
-      await onSaved();
-    } catch (e: any) {
-      const code = e?.response?.data?.error;
-      notify(
-        t('common.appName'),
-        code === 'DEADLINE_PASSED' ? t('errors.goals.DEADLINE_PASSED') : errMsg(e, t('errors.updateFailed')),
-      );
+      if (res === 'sending') notify(t('common.appName'), t('offline.goals.sending'));
+      onSaved();
+    } catch {
+      notify(t('common.appName'), t('errors.updateFailed'));
     } finally {
       setSaving(false);
     }

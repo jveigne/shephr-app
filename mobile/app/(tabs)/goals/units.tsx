@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
@@ -20,6 +20,17 @@ import {
   type UnitPledgeDetail,
   type ZoneUnitStatus,
 } from '@/services/goalsApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { useOutbox } from '@/services/offline/outbox';
+import { GOALS_ACTIVE_MAX_AGE_MS, GOALS_ACTIVE_RESOURCE } from '@/services/offline/goalsLocal';
+import {
+  LEAD_AGE_MID,
+  leadGoalsUnit,
+  leadGoalsUnits,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /**
  * « Mes assemblées » — drill-down du dirigeant, en LECTURE SEULE.
@@ -31,14 +42,30 @@ import {
  * <p>Le statut vient de `GET /goals/me/units`, à la maille PERSONNE : « 7/12 ont soumis », plus un
  * booléen d'assemblée. Si l'appel ne renvoie rien, on retombe sur les assemblées portées par le
  * compte (`me.assemblies`) : mieux vaut une liste sans badge qu'un écran vide.
+ *
+ * <p>D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — But (`goals.active`, OFF-4), mes assemblées
+ * (`lead.goals.units.{année}`, préchargées) et détail déjà ouvert (`lead.details-idx`) ; hors ligne « Données du … »,
+ * jamais recalculés ; la relance d'un membre reste en ligne.
  */
 export default function MyUnitsScreen() {
   const { t } = useLanguage();
   const { me } = useAuth();
-  const [units, setUnits] = useState<ZoneUnitStatus[]>([]);
-  const [goal, setGoal] = useState<ActiveGoal | null>(null);
-  const [year, setYear] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { online } = useNetworkStatus();
+  const pendingWrites = useOutbox().pending.length > 0;
+  const goalRes = useOfflineResource<ActiveGoal>(GOALS_ACTIVE_RESOURCE, ({ timeout }) => getActiveGoal({ timeout }), {
+    maxAgeMs: GOALS_ACTIVE_MAX_AGE_MS,
+    revalidateOnFocus: false,
+  });
+  const goal = goalRes.data;
+  const year = goal?.currentYear ?? null;
+  const unitsRes = useLeadResource<ZoneUnitStatus[]>(
+    year != null ? leadGoalsUnits(year) : null,
+    ({ timeout }) => getMyUnits(year ?? undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID },
+  );
+  const units = unitsRes.data ?? [];
+  const loading = (goalRes.loading || unitsRes.loading) && online;
+  const offlineLine = useLeadOfflineLine(goal ? unitsRes : goalRes);
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<{ id: string; name: string } | null>(null);
   /**
@@ -46,7 +73,9 @@ export default function MyUnitsScreen() {
    * `requireSubCoordinatorLeader`, qui exclut le superAdmin et les rôles ministère-large — rendait
    * son refus en « Aucune assemblée rattachée à votre compte », un message faux (chantier 16/08).
    */
-  const [error, setError] = useState<'denied' | 'failed' | null>(null);
+  const unitsStatus = (unitsRes.error as { response?: { status?: number } } | null)?.response?.status;
+  const error: 'denied' | 'failed' | null =
+    unitsStatus === 403 ? 'denied' : unitsRes.error && !unitsRes.data && online ? 'failed' : null;
 
   /** Assemblées portées par le compte, dans l'ordre du backend (principale en tête). */
   const myAssemblies = me?.assemblies ?? [];
@@ -56,31 +85,10 @@ export default function MyUnitsScreen() {
       : [me?.goalUnitId, ...(me?.goalUnitIds ?? [])].filter(Boolean) as string[],
   );
 
-  const load = async () => {
-    try {
-      const g = await getActiveGoal();
-      setGoal(g);
-      setYear(g.currentYear);
-      try {
-        setUnits(await getMyUnits(g.currentYear));
-        setError(null);
-      } catch (e: any) {
-        setUnits([]);
-        setError(e?.response?.status === 403 ? 'denied' : 'failed');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
-
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await load();
+      await Promise.allSettled([goalRes.refresh(), unitsRes.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -139,6 +147,8 @@ export default function MyUnitsScreen() {
         <Text style={styles.sectionTitle}>{t('goals.myUnits.title')}</Text>
       </View>
       <Text style={styles.hint}>{t('goals.myUnits.hint')}</Text>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
+      {pendingWrites && units.length > 0 && <Text style={styles.savedAt}>{t('offline.lead.pendingNotCounted')}</Text>}
 
       {rows.length === 0 && error != null ? (
         /* Un refus n'est pas une absence : le dire, plutôt que d'affirmer « aucune assemblée ».
@@ -208,18 +218,15 @@ function UnitDetailScreen({
   onBack: () => void;
 }) {
   const { t } = useLanguage();
-  const [detail, setDetail] = useState<UnitPledgeDetail[] | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    getUnitDetail(unitId, year)
-      .then((d) => { if (!cancelled) setDetail(d); })
-      .catch(() => { if (!cancelled) setDetail([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [unitId, year]);
+  const { online } = useNetworkStatus();
+  const detailRes = useLeadResource<UnitPledgeDetail[]>(
+    leadGoalsUnit(unitId, year),
+    ({ timeout }) => getUnitDetail(unitId, year, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'details' },
+  );
+  const detail = detailRes.data;
+  const loading = detailRes.loading && online;
+  const offlineLine = useLeadOfflineLine(detailRes);
 
   const currency = goal.defaultCurrency;
   const catByCode = new Map(goal.categories.map((c) => [c.code, c]));
@@ -240,7 +247,8 @@ function UnitDetailScreen({
       <Card variant="paper2" style={styles.detailCard}>
         <Label style={{ marginBottom: 8 }}>{t('goalsAgg.unitPledgesTitle', { name: unitName })}</Label>
         {loading && <ActivityIndicator color={colors.moss} />}
-        {!loading && (detail ?? []).length === 0 && (
+        {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
+        {!loading && !!detail && detail.length === 0 && (
           <Text style={styles.empty}>{t('goalsAgg.noPledgeInUnit')}</Text>
         )}
         {!loading && (detail ?? []).map((d) => {
@@ -270,6 +278,7 @@ function UnitDetailScreen({
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   title: { flex: 1, fontFamily: fonts.serif, fontSize: 28, color: colors.ink, letterSpacing: -0.4 },
   backRow: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 6, paddingVertical: 4 },

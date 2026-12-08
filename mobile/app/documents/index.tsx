@@ -1,6 +1,6 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl } from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
@@ -19,6 +19,17 @@ import {
   type DocumentCategoryItem,
   type DocumentListItem,
 } from '@/services/documentsApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { subscribeOwned } from '@/services/offline/ownedStore';
+import { offlineDateParams } from '@/services/offline/syncStatus';
+import {
+  DOCUMENTS_CATEGORIES,
+  DOCUMENTS_CATEGORIES_MAX_AGE,
+  DOCUMENTS_LIST,
+  DOCUMENTS_LIST_MAX_AGE,
+} from '@/services/offline/documents';
+import { DOCUMENTS_READ, offlineReadableSlugs, readDocumentStore } from '@/services/documentReadCache';
 import { buildFolderTree, folderPath, type FolderNode } from '@/utils/documentFolders';
 import { goBack } from '@/utils/navigation';
 
@@ -40,9 +51,12 @@ import { goBack } from '@/utils/navigation';
  *
  * <p>La recherche (titre) reste GLOBALE, quel que soit le dossier courant : résultats à plat avec le
  * chemin du dossier sous chaque titre. Pattern de données local : `useState` + `useFocusEffect`,
- * pas de react-query ; le dernier chargement est gardé en mémoire (lié au compte) pour qu'entrer
- * dans un dossier s'affiche sans attente, puis se revalide. Ouvrir un document = le lecteur du lien
- * (`/d/{slug}`).
+ * pas de react-query. Ouvrir un document = le lecteur du lien (`/d/{slug}`).
+ *
+ * <p>D-HL-27 (JP 07/12, lot OFF-5, contrat 07_12_2026/04 §8.3) : LOCAL D'ABORD — liste et dossiers gardés par compte
+ * (`documents.list`, `documents.categories`, tâche `documents.pack`) via `useOfflineResource` : chaque niveau de dossier
+ * s'affiche aussitôt puis se revalide (le `snapshot` mémoire d'avant disparaît). Hors ligne : « Hors ligne — liste du … »
+ * au lieu d'un écran d'erreur ; « Lisible hors ligne » sur les documents dont le PDF complet est gardé sur ce téléphone.
  */
 export default function DocumentsScreen() {
   const { t, language } = useLanguage();
@@ -51,46 +65,41 @@ export default function DocumentsScreen() {
   const { folder } = useLocalSearchParams<{ folder?: string }>();
   const folderId = typeof folder === 'string' && folder ? folder : null;
 
-  const cached = me && snapshot?.userId === me.id ? snapshot : null;
-  const [docs, setDocs] = useState<DocumentListItem[]>(cached?.docs ?? []);
-  const [categories, setCategories] = useState<DocumentCategoryItem[]>(cached?.categories ?? []);
-  const [loading, setLoading] = useState(!cached);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const network = useNetworkStatus();
 
-  const load = useCallback(async () => {
-    if (!active) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const [list, cats] = await Promise.all([listDocuments(), getDocumentCategories()]);
-      setDocs(list);
-      setCategories(cats);
-      setLoadError(null);
-      if (me) snapshot = { userId: me.id, docs: list, categories: cats };
-    } catch (e: any) {
-      const code = documentErrorCode(e);
-      setLoadError(
-        !e?.response
-          ? t('documents.space.offline')
-          : code && DOCUMENT_ERROR_CODES.includes(code)
-            ? t(`documents.errors.${code}`)
-            : code === 'MODULE_ACCESS_DENIED'
-              ? t('documents.space.moduleUnavailable')
-              : (e.response.data?.message ?? t('documents.space.loadFailed')),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [active, me, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
+  const listRes = useOfflineResource<DocumentListItem[]>(DOCUMENTS_LIST, ({ timeout }) => listDocuments(undefined, { timeout }), {
+    enabled: active,
+    maxAgeMs: DOCUMENTS_LIST_MAX_AGE,
+    revalidateOnFocus: false,
+  });
+  const catRes = useOfflineResource<DocumentCategoryItem[]>(
+    DOCUMENTS_CATEGORIES,
+    ({ timeout }) => getDocumentCategories({ timeout }),
+    { enabled: active, maxAgeMs: DOCUMENTS_CATEGORIES_MAX_AGE, revalidateOnFocus: false },
   );
+  const docs = useMemo(() => listRes.data ?? [], [listRes.data]);
+  const categories = useMemo(() => catRes.data ?? [], [catRes.data]);
+  const loading = active && listRes.loading;
+
+  // Erreur montrée seulement SANS liste gardée (RG-HL-40) ; avec une liste, hors ligne = « liste du … ».
+  const loadError = useMemo(() => {
+    const e: any = listRes.error;
+    if (!e || listRes.data) return null;
+    const code = documentErrorCode(e);
+    return !e?.response
+      ? t('documents.space.offline')
+      : code && DOCUMENT_ERROR_CODES.includes(code)
+        ? t(`documents.errors.${code}`)
+        : code === 'MODULE_ACCESS_DENIED'
+          ? t('documents.space.moduleUnavailable')
+          : (e.response.data?.message ?? t('documents.space.loadFailed'));
+  }, [listRes.error, listRes.data, t]);
+
+  const load = async () => {
+    await Promise.all([listRes.refresh(), catRes.refresh()]);
+  };
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -100,6 +109,28 @@ export default function DocumentsScreen() {
       setRefreshing(false);
     }
   };
+
+  // D-HL-27 : documents dont le PDF complet est gardé sur ce téléphone (mémoire de lecture du compte).
+  const userId = me?.id ?? null;
+  const [readable, setReadable] = useState<{ userId: string; slugs: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!userId || !active) return;
+    let alive = true;
+    const read = () =>
+      void readDocumentStore(userId).then((store) => {
+        if (alive) setReadable({ userId, slugs: offlineReadableSlugs(store) });
+      });
+    read();
+    const unsubscribe = subscribeOwned((o, r) => {
+      if (o === userId && r === DOCUMENTS_READ) read();
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [userId, active]);
+  const offlineSlugs = readable && readable.userId === userId ? readable.slugs : null;
+  const listFrom = !network.online && listRes.data ? offlineDateParams(listRes.savedAt) : null;
 
   const tree = useMemo(() => buildFolderTree(categories, docs, language), [categories, docs, language]);
   const path = useMemo(() => folderPath(tree, folderId), [tree, folderId]);
@@ -138,6 +169,7 @@ export default function DocumentsScreen() {
       doc={d}
       scope={scopeLabel(d)}
       path={withPath ? pathLabel(d) : null}
+      availableOffline={!!offlineSlugs?.has(d.slug)}
       onPress={() => openDoc(d)}
     />
   );
@@ -191,6 +223,11 @@ export default function DocumentsScreen() {
             />
           </View>
 
+          {!!listFrom && (
+            <Text style={styles.listFrom}>
+              {t('offline.documents.listFrom', { date: t('offline.dateAt', listFrom) })}
+            </Text>
+          )}
           {!!loadError && <ErrorBanner message={loadError} onRetry={load} />}
 
           {loading ? (
@@ -244,12 +281,6 @@ export default function DocumentsScreen() {
   );
 }
 
-/**
- * Dernier chargement, lié au compte (`me.id`) : chaque niveau de dossier est un écran poussé, il
- * s'affiche aussitôt avec ces données puis se revalide (useFocusEffect). Jamais partagé entre comptes.
- */
-let snapshot: { userId: string; docs: DocumentListItem[]; categories: DocumentCategoryItem[] } | null = null;
-
 function FolderRow({ folder, onPress }: { folder: FolderNode; onPress: () => void }) {
   const { t } = useLanguage();
   return (
@@ -278,6 +309,7 @@ function DocumentRow({
   doc,
   scope,
   path,
+  availableOffline,
   onPress,
 }: {
   doc: DocumentListItem;
@@ -285,6 +317,8 @@ function DocumentRow({
   scope: string;
   /** Chemin du dossier — affiché seulement en recherche (résultats à plat). */
   path: string | null;
+  /** D-HL-27 : PDF complet gardé sur ce téléphone (relu sans réseau). */
+  availableOffline: boolean;
   onPress: () => void;
 }) {
   const { t } = useLanguage();
@@ -311,6 +345,14 @@ function DocumentRow({
         <Text style={styles.rowMeta} numberOfLines={1}>
           {meta}
         </Text>
+        {availableOffline && (
+          <View style={styles.pathRow}>
+            <Ionicons name="cloud-done-outline" size={12} color={colors.moss} />
+            <Text style={styles.offlineText} numberOfLines={1}>
+              {t('offline.documents.availableOffline')}
+            </Text>
+          </View>
+        )}
       </View>
       <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
     </Pressable>
@@ -370,4 +412,6 @@ const styles = StyleSheet.create({
   pathText: { flex: 1, fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink2 },
   rowTitle: { fontFamily: fonts.serif, fontSize: 16, color: colors.ink, letterSpacing: -0.1 },
   rowMeta: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 2 },
+  offlineText: { flex: 1, fontFamily: fonts.sans, fontSize: 12, color: colors.moss },
+  listFrom: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.clay, marginTop: 10 },
 });

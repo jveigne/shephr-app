@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -17,8 +17,8 @@ import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
 import Button from '@/components/Button';
-import ErrorBanner from '@/components/ErrorBanner';
 import Field from '@/components/Field';
+import ErrorBanner from '@/components/ErrorBanner';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
 import {
   StudyLanguagePill,
@@ -31,16 +31,15 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { isAttachedAccount } from '@/services/authApi';
 import {
+  confirmOfflineStudySession,
   deleteHistoricalStudySession,
+  deleteOfflineStudySession,
   finishStudySession,
-  getStudyCatalog,
   getStudyMe,
   getStudyProgressOverview,
-  listStudySessions,
   openStudySession,
   studyErrorCode,
   studyErrorMessage,
-  type StudyAssembly,
   type StudyAssemblyOverview,
   type StudyCatchUp,
   type StudyLesson,
@@ -48,9 +47,39 @@ import {
   type StudyUnitForAssembly,
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { newEventClientId } from '@/services/eventQueue';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { readLeaderUnit, writeLeaderUnit } from '@/services/studyLeaderUnit';
-import { toLocalDate } from '@/utils/format';
+import { DIRECT_WRITE_TIMEOUT_MS, getNetworkSnapshot, isTransportFailure, useNetworkStatus } from '@/services/offline/network';
+import { runSync, useSyncRunState } from '@/services/offline/orchestrator';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import {
+  assemblyCatalog,
+  coveredOf,
+  lessonByChapter,
+  lessonDone,
+  meetingDay,
+  nextStartNumber,
+  useStudyPackage,
+  type StudyOfflineAssembly,
+  type StudyOfflineContent,
+  type StudyOfflineLesson,
+  type StudyOfflineUnit,
+} from '@/services/offline/studyPackage';
+import {
+  isLocalSynced,
+  isStudyDiskFull,
+  officialServerScore,
+  localCoverage,
+  openLocalCopy,
+  startPilotSession,
+  useStudyLocal,
+  useStudyWriteFailed,
+  type LocalCopy,
+  type LocalPilotSession,
+} from '@/services/offline/studyLocal';
+import { fmtPoints, toLocalDate } from '@/utils/format';
+import { offlineFailureReason } from '@/utils/offlineErrors';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { goBack } from '@/utils/navigation';
@@ -62,7 +91,7 @@ import { useCityFollowUp } from '@/hooks/useCityFollowUp';
  *
  * <p>D-ETU-50 (JP 27/10, lève D-ETU-28 pour ces usages) : l'étude est GRATUITE — atteinte depuis
  * l'accueil par tout compte rattaché (`isAttachedAccount`, porté par `hasStudy`), sans abonnement
- * STUDY. Le contenu suit le rôle, tel que le dit `GET /study/me` :
+ * STUDY. Le contenu suit le rôle :
  * <ul>
  *   <li>DIRIGEANT de l'assemblée (`leader`, D-ETU-07) — séance en cours (*Reprendre*) ou
  *       *Commencer* : unité → leçon, leçons faites cochées, unité verrouillée si son prérequis
@@ -73,57 +102,34 @@ import { useCityFollowUp } from '@/hooks/useCityFollowUp';
  *   <li>sans assemblée (niveaux au-dessus, LEADER, SECRETARIAT) — avancement des assemblées du
  *       périmètre (`/study/progress`, D-ETU-08), jamais le contenu des copies.</li>
  * </ul>
- * Pas de react-query : useState + useFocusEffect.
  *
- * <p>Avenant 05 (lot ETU11, JP 23/10) — une leçon en plusieurs séances :
- * <ul>
- *   <li>D-ETU-38/39 : une leçon commencée (séances TERMINEE de cette leçon dans l'assemblée, sans
- *       être faite) affiche les plages déjà traitées et *Continuer* ; à *Commencer*, la feuille
- *       propose le point de départ : à la suite (défaut du SERVEUR, `startQuestionNumber` omis),
- *       « Reprendre au début » (première question de la plus ancienne séance de la leçon) ou une
- *       question choisie (numéro saisi, validé par le serveur — STUDY_QUESTION_INVALID) ;</li>
- *   <li>D-ETU-44/45 : bloc « À rattraper » (`catchUps` de `/study/me`) → l'écran de séance en mode
- *       rattrapage ;</li>
- *   <li>séances terminées : la plage de chacune (« questions 1 à 20 »).</li>
- * </ul>
- *
- * <p>D-ETU-49 (JP 23/10, avenant 05 §8) : le catalogue `?unitId=` porte `nextQuestionNumber` et
- * `topLevelNumbers` de chaque leçon. Quand ils sont là, la feuille *Commencer* s'ouvre TOUJOURS (dès
- * la première séance) : aperçu « questions 21 à 57 » ou « toute la leçon », puis sélecteur de la
- * question de départ sur `topLevelNumbers` (défaut `nextQuestionNumber`, sinon la première). La
- * question choisie part toujours en `startQuestionNumber`, défaut compris (le serveur ouvre ainsi la
- * plage annoncée par l'aperçu, même après « Terminer l'oubliée »). Sans ces champs (backend
- * antérieur à ETU11b), le contournement du lot ETU11 reste : plages déjà traitées et choix « à la
- * suite / au début / numéro saisi », pour une leçon déjà commencée seulement.
+ * <p>Avenant 05 (lot ETU11, JP 23/10) — une leçon en plusieurs séances : plages déjà traitées et
+ * *Continuer* (D-ETU-38/39), bloc « À rattraper » (D-ETU-44/45), aperçu « questions 21 à 57 » et choix
+ * de la question de départ (D-ETU-49).
  *
  * <p>Lot « pro-plan » (contrat 27/10 §9.3, §12.2) — entrée « Suivi de la ville » (`app/study/city`)
- * si `GET /study/localities` ∪ `GET /assembly/localities` est non vide (JP 28/10 : même règle que
- * l'écran et le menu web, `hooks/useCityFollowUp`) : la liste est vide pour un membre et pour un
- * dirigeant d'unité (RG-ABO-22), l'entrée ne leur apparaît donc jamais. Cadenas si aucune ville
- * n'ouvre ni l'étude ni le journal. L'entrée existe aussi en tuile d'accueil (`(tabs)/home`).
+ * si `GET /study/localities` ∪ `GET /assembly/localities` est non vide (`hooks/useCityFollowUp`).
  *
- * <p>Lot « BER » (JP 29/10, plan `29_10_2026/01_Plan_Bertoua_Une_Assemblee_Expirations.md`) :
- * <ul>
- *   <li>D-BER-01 : un dirigeant de PLUSIEURS assemblées choisit l'assemblée en tête (sélecteur,
- *       dernier choix retenu pour le compte — `services/studyLeaderUnit`, AsyncStorage sous
- *       try/catch) ; l'écran ne montre que l'assemblée choisie : séance en cours, leçon suivante,
- *       modules et leçons avec l'avancement DE CETTE assemblée, historique replié. Les vues
- *       répondant / membre et « Suivi de la ville » sont inchangées ;</li>
- *   <li>D-BER-02 : piloter (Commencer) n'est gratuit que sur l'assemblée gratuite du dirigeant
- *       (`free`, AccessControlService.freeAssemblyId — la même que pour les CR) ; ailleurs, l'offre
- *       Caleb (HIERARCHIE_SUIVI, droit PERSONNEL, axe CHAÎNE) est requise. Le droit vient du SERVEUR
- *       (`canPilot` / `pilotLock` de `/study/me`) : cadenas dans le sélecteur et verrou neutre
- *       (`CalebAssemblyLock`, aucun prix ni bouton de paiement — D-OFF-09) à la place de
- *       *Commencer* ; un 403 HIERARCHIE_SUIVI relit `/study/me`, jamais un toast.</li>
- * </ul>
+ * <p>Lot « BER » (JP 29/10) : D-BER-01 sélecteur d'une assemblée dirigée (dernier choix retenu,
+ * `services/studyLeaderUnit`) ; D-BER-02 piloter n'est gratuit que sur l'assemblée gratuite, ailleurs
+ * Caleb (`canPilot` / `pilotLock` du SERVEUR, verrou neutre `CalebAssemblyLock`, jamais un toast).
  *
- * <p>Lot HIS (JP 30/11, contrat `30_11_2026/04_Contrat_Bertoua_Historique.md` §6.2) :
+ * <p>Lot HIS (JP 30/11) : D-HIS-06 « Saisir mon historique » (pilote) ; D-HIS-08 séances historiques
+ * marquées et supprimables par le pilote.
+ *
+ * <p>Chantier « hors-ligne total » (JP 07/12, lot OFF-1, contrat 07_12_2026/02 §7.4, §7.5, §7.11) — l'écran ne
+ * fait PLUS AUCUN appel réseau bloquant (RG-HL-30) : il se rend depuis le PAQUET téléchargé (`useStudyPackage` :
+ * état par assemblée + contenu toutes langues, D-HL-04) et les enregistrements locaux (`useStudyLocal`). Au focus,
+ * `runSync('foreground')` (l'orchestrateur décide s'il télécharge). Sans paquet sur le téléphone :
+ * `study.offline.noPackage`, jamais un spinner sans fin.
  * <ul>
- *   <li>D-HIS-06 : « Saisir mon historique » sur l'assemblée choisie, si le dirigeant la pilote
- *       (sinon le verrou Caleb existant tient lieu d'entrée) → `app/study/history` ;</li>
- *   <li>D-HIS-08 : dans l'historique des séances, une séance `historical` porte la pastille
- *       « Historique » et, si le dirigeant pilote, « Supprimer » (`DELETE /sessions/{id}/history`,
- *       confirmation). Une séance réelle n'est jamais supprimable par là.</li>
+ *   <li>D-HL-01 (JP 07/12) : « Choisir la leçon » pour un répondant — la séance n'est pas visible sans réseau ? Il
+ *       choisit la leçon annoncée par son dirigeant (aucune verrouillée pour lui, RG-HL-26) ; sa copie est
+ *       rattachée par le serveur à la séance de ce jour. « Mes séances sur ce téléphone » liste ses copies locales ;</li>
+ *   <li>D-HL-08 (JP 07/12) : *Commencer* en ligne d'abord (`meetingDate` + `clientId`, délai court), sinon la
+ *       séance naît sur le téléphone du pilote (même `clientId`, cas L21) ; une seule par leçon et par jour
+ *       (D-HL-13) ;</li>
+ *   <li>D-HL-07 (JP 07/12) : « Séances déclarées par les membres » — confirmer ou supprimer (en ligne seulement).</li>
  * </ul>
  */
 export default function StudyHomeScreen() {
@@ -134,103 +140,98 @@ export default function StudyHomeScreen() {
   // pour un binaire dont le contexte serait antérieur.
   const active = hasStudy && isAttachedAccount(me);
 
-  const [assemblies, setAssemblies] = useState<StudyAssembly[]>([]);
-  // D-BER-01 (JP 29/10) : UNE assemblée dirigée à la fois — catalogue et séances de celle-ci
-  // seulement (RG-BER-18), plus de listes empilées par assemblée.
+  const pkg = useStudyPackage();
+  const local = useStudyLocal();
+  // D-HL-40 (b) (JP 08/12) : saisie annulée faute de place sur le téléphone → bandeau `errors.saveFailed` (10 s).
+  const writeFailed = useStudyWriteFailed();
+  const net = useNetworkStatus();
+  const syncRun = useSyncRunState();
+  const content = pkg.content;
+  const assemblies = useMemo(() => pkg.state?.assemblies ?? [], [pkg.state]);
+
+  // D-BER-01 (JP 29/10) : UNE assemblée dirigée à la fois.
   const [selected, setSelected] = useState<string | null>(null);
-  const selectedRef = useRef<string | null>(null);
-  const [unitData, setUnitData] = useState<UnitData | null>(null);
-  // Jeton anti-course : un changement d'assemblée rapide ignore la réponse de la précédente.
-  const unitToken = useRef(0);
-  const [overview, setOverview] = useState<StudyAssemblyOverview[]>([]);
-  // D-ABO-21 / RG-ABO-22 (JP 27/10) : villes dont le compte est responsable (suivi de la ville).
+  const [remembered, setRemembered] = useState<string | null | undefined>(undefined);
+  // D-ABO-21 / RG-ABO-22 (JP 27/10) : villes dont le compte est responsable (suivi de la ville) — jamais attendu.
   const { cities: localities } = useCityFollowUp();
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   // D-ETU-35 (JP 23/10) : feuille « À lire avant la leçon » en attente de *Commencer*.
   const [briefing, setBriefing] = useState<Briefing | null>(null);
+  // D-HL-01 (JP 07/12) : feuille « Choisir la leçon » d'une assemblée.
+  const [picking, setPicking] = useState<StudyOfflineAssembly | null>(null);
 
-  /** RG-BER-18 (JP 29/10) : catalogue `?unitId=` et séances de l'assemblée choisie seulement. */
-  const loadUnit = useCallback(async (unitId: string | null) => {
-    const token = ++unitToken.current;
-    if (!unitId) {
-      setUnitData(null);
-      return;
-    }
-    const [catalog, sessions] = await Promise.all([getStudyCatalog(unitId), listStudySessions(unitId)]);
-    if (token === unitToken.current) setUnitData({ unitId, catalog, sessions });
-  }, []);
+  // §7.11 : vue d'ensemble d'un compte sans assemblée — locale d'abord, revalidée en arrière-plan.
+  const overview = useOfflineResource<StudyAssemblyOverview[]>(
+    'study.overview',
+    ({ timeout }) => getStudyProgressOverview(undefined, { timeout }),
+    { enabled: active && !!pkg.state && assemblies.length === 0 },
+  );
 
-  const load = useCallback(async () => {
-    if (!active) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const { assemblies: list } = await getStudyMe();
-      setAssemblies(list);
-      const led = sortLed(list.filter((a) => a.leader));
-      // RG-BER-17 (JP 29/10) : choix de la session en cours, sinon dernier choix mémorisé.
-      const wanted = selectedRef.current ?? (led.length > 1 ? await readLeaderUnit(userId) : null);
-      const chosen = pickDefaultLed(led, wanted);
-      selectedRef.current = chosen;
-      setSelected(chosen);
-      const [, ov] = await Promise.all([
-        loadUnit(chosen),
-        list.length === 0 ? getStudyProgressOverview() : Promise.resolve([] as StudyAssemblyOverview[]),
-      ]);
-      setOverview(ov);
-      setError(null);
-    } catch (e: any) {
-      setError(studyErrorMessage(e, t));
-    } finally {
-      setLoading(false);
-    }
-  }, [active, t, userId, loadUnit]);
+  // RG-BER-17 (JP 29/10) : dernier choix mémorisé pour le compte (lu une fois, sans bloquer le rendu).
+  useEffect(() => {
+    let alive = true;
+    void readLeaderUnit(userId).then((v) => {
+      if (alive) setRemembered(v);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load]),
+      if (active) void runSync('foreground');
+    }, [active]),
   );
-  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou de pilotage → `/study/me` relu
-  // (`canPilot`) sans relancer l'app.
+  // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou de pilotage → état relu (`canPilot`).
   useEntitlementsChanged(() => {
-    void load();
+    void runSync('manual');
   });
 
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await load();
+      await runSync('manual');
     } finally {
       setRefreshing(false);
     }
   };
 
+  // D-BER-01 (JP 29/10) : assemblées dirigées (gratuite d'abord, puis par nom — RG-BER-16).
+  const led = sortLed(assemblies.filter((a) => a.leader));
+  const chosenId = led.some((a) => a.unitId === selected) ? selected : pickDefaultLed(led, remembered ?? null);
+  const chosen = led.find((a) => a.unitId === chosenId) ?? null;
+  const answering = assemblies.filter((a) => !a.leader);
+  const anyParticipant = assemblies.some((a) => a.participant);
+
   /** D-BER-01 / RG-BER-17 (JP 29/10) : choix dans le sélecteur, retenu pour le compte. */
-  const onSelect = async (unitId: string) => {
-    if (unitId === selectedRef.current) return;
-    selectedRef.current = unitId;
+  const onSelect = (unitId: string) => {
     setSelected(unitId);
     void writeLeaderUnit(userId, unitId);
-    try {
-      await loadUnit(unitId);
-      setError(null);
-    } catch (e: any) {
-      setError(studyErrorMessage(e, t));
-    }
   };
 
+  // RG-BER-18 (JP 29/10) — catalogue et séances de l'assemblée choisie, calculés SUR LE TÉLÉPHONE (§7.5.1) :
+  // `assemblyCatalog` + couverture des séances locales du pilote (§7.5.5).
+  const unitData: UnitData | null = useMemo(() => {
+    if (!chosen || !content) return null;
+    const overlay = localCoverage(chosen.unitId, pkg.stateSavedAt);
+    const sessions = [...chosen.recentSessions];
+    if (chosen.currentSession && !sessions.some((s) => s.id === chosen.currentSession!.id)) {
+      sessions.unshift(chosen.currentSession);
+    }
+    return { unitId: chosen.unitId, catalog: assemblyCatalog(content, chosen, overlay), sessions };
+    // `local` : la couverture locale change avec les séances du pilote.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen, content, pkg.stateSavedAt, local]);
+
   const openSession = (id: string) => router.push({ pathname: '/study/session/[id]', params: { id } });
+  const openLocal = (clientId: string) => router.push({ pathname: '/study/local/[clientId]', params: { clientId } });
 
   /**
    * *Commencer* (D-ETU-07). D-ETU-35 (JP 23/10) : s'il y a quelque chose à lire — recommandations de
-   * l'unité (première séance de l'unité dans l'assemblée seulement : aucune leçon de l'unité dans
-   * `doneChapterIds`), de la leçon, aperçu des actions des membres — la feuille « À lire avant la
-   * leçon » remplace la confirmation ; sans aucun texte, la confirmation est inchangée.
+   * l'unité (première séance de l'unité dans l'assemblée seulement), de la leçon, aperçu des actions
+   * des membres — la feuille « À lire avant la leçon » remplace la confirmation.
    */
   const onStart = async (unitId: string, u: StudyUnitForAssembly, lesson: StudyLesson) => {
     if (opening) return;
@@ -247,15 +248,8 @@ export default function StudyHomeScreen() {
       beginning: past.length > 0 ? past[past.length - 1].firstQuestionNumber || null : null,
       lessonDone: u.doneChapterIds.includes(lesson.chapterId),
     };
-    // D-ETU-49 (JP 23/10) : avec les numéros de la leçon, la feuille porte l'aperçu et le départ.
     const withPreview = topLevelOf(lesson).length > 0;
-    if (
-      withPreview ||
-      next.unitNotes ||
-      next.lessonNotes ||
-      next.memberActions.length > 0 ||
-      next.pastRanges.length > 0
-    ) {
+    if (withPreview || next.unitNotes || next.lessonNotes || next.memberActions.length > 0 || next.pastRanges.length > 0) {
       setBriefing(next);
       return;
     }
@@ -268,62 +262,158 @@ export default function StudyHomeScreen() {
   };
 
   /**
+   * D-HL-08 / D-HL-13 (JP 07/12, §7.5.2) — séance née sur le téléphone du pilote (sans réseau, ou réseau trop
+   * lent), avec le `clientId` déjà tiré pour l'essai en ligne (cas L21 : le serveur reconnaît la même séance).
+   */
+  const startOffline = async (unitId: string, lessonId: string, clientId: string, start: string | null) => {
+    const a = assemblies.find((x) => x.unitId === unitId);
+    const found = lessonByChapter(content, lessonId);
+    if (!a || !found || !content) {
+      notify(t('study.tile.title'), t('study.offline.noPackage'));
+      return;
+    }
+    const covered = coveredOf(content, a, localCoverage(unitId, pkg.stateSavedAt));
+    const from = start ?? nextStartNumber(found.lesson, covered);
+    if (!from) {
+      notify(t('study.tile.title'), t('study.home.noCatalog'));
+      return;
+    }
+    let res: Awaited<ReturnType<typeof startPilotSession>>;
+    try {
+      res = await startPilotSession({
+        clientId,
+        unitId,
+        lesson: found.lesson,
+        unit: found.unit,
+        meetingDate: meetingDay(new Date()),
+        startQuestionNumber: from,
+        sessionId: null,
+        unitName: a.unitName,
+      });
+    } catch (e) {
+      // D-HL-40 (b) (JP 08/12) : disque plein → rien de créé ; l'écran reste ouvert et le dit.
+      notify(t('study.tile.title'), isStudyDiskFull(e) ? t('errors.saveFailed') : t('offline.errors.generic'));
+      return;
+    }
+    if (res === 'ALREADY_TODAY') return;
+    openLocal(res.clientId);
+  };
+
+  /**
    * Ouverture ; sur STUDY_SESSION_ALREADY_OPEN, propose de *Terminer* l'oubliée (D-ETU-22).
-   * D-ETU-39 (JP 23/10) : `start` absent = point de départ par défaut du serveur.
-   * RG-BER-23 (D-BER-02, JP 29/10) : un 403 HIERARCHIE_SUIVI (droit Caleb retiré entre-temps) relit
-   * `/study/me` — l'assemblée passe alors sous verrou Caleb — jamais un toast.
+   * RG-BER-23 (D-BER-02, JP 29/10) : un 403 HIERARCHIE_SUIVI relit l'état (verrou Caleb), jamais un toast.
+   * D-HL (JP 07/12, §7.5.2) : séance du serveur en cours sans réseau → l'ouvrir ; séance locale du jour sur cette
+   * leçon → l'ouvrir (une seule par jour) ; en ligne → `openStudySession` (+ `meetingDate`, `clientId`, délai
+   * court) ; échec de TRANSPORT ou hors ligne → séance sur le téléphone, même `clientId`.
    */
   const doStart = async (unitId: string, lesson: StudyLesson, start?: string | null) => {
     if (opening) return;
+    const a = assemblies.find((x) => x.unitId === unitId);
+    const today = meetingDay(new Date());
+    const offLesson = lessonByChapter(content, lesson.chapterId)?.lesson ?? null;
+    if (a?.currentSession && !getNetworkSnapshot().online) {
+      const cur = a.currentSession;
+      const open = await confirmDialog(
+        t('study.tile.title'),
+        t('study.offline.alreadyOpenOffline', { lesson: lessonLabelOf(t, cur.lessonNumber, cur.lessonTitle) }),
+        t('study.offline.openCurrent'),
+      );
+      if (open) openSession(cur.id);
+      return;
+    }
+    const sameDay = offLesson
+      ? local.pilots.find((p) => p.unitId === unitId && p.lessonKey === offLesson.lessonKey && p.meetingDate === today)
+      : undefined;
+    if (sameDay) {
+      const open = await confirmDialog(t('study.tile.title'), t('study.offline.oneSessionPerDay'), t('study.offline.openCurrent'));
+      if (open) openLocal(sameDay.clientId);
+      return;
+    }
     setOpening(lesson.chapterId);
+    const clientId = newEventClientId();
     try {
-      const created = await openStudySession(unitId, lesson.chapterId, start);
-      openSession(created.session.id);
-    } catch (e: any) {
-      if (hierarchyAccessDenied(e)) {
-        void load();
-        return;
-      }
-      if (studyErrorCode(e) !== 'STUDY_SESSION_ALREADY_OPEN') {
-        notify(t('study.tile.title'), studyErrorMessage(e, t));
+      if (!getNetworkSnapshot().online) {
+        await startOffline(unitId, lesson.chapterId, clientId, start ?? null);
         return;
       }
       try {
-        // Contrat §4.3 : relire `/study/me` pour retrouver la séance qui bloque.
-        const fresh = await getStudyMe();
-        setAssemblies(fresh.assemblies);
-        const current = fresh.assemblies.find((a) => a.unitId === unitId)?.currentSession;
-        if (!current) {
+        const created = await openStudySession(unitId, lesson.chapterId, start, {
+          meetingDate: today,
+          clientId,
+          timeout: DIRECT_WRITE_TIMEOUT_MS,
+        });
+        void runSync('manual');
+        openSession(created.session.id);
+      } catch (e: any) {
+        if (isTransportFailure(e)) {
+          await startOffline(unitId, lesson.chapterId, clientId, start ?? null);
+          return;
+        }
+        if (hierarchyAccessDenied(e)) {
+          void runSync('manual');
+          return;
+        }
+        if (studyErrorCode(e) !== 'STUDY_SESSION_ALREADY_OPEN') {
           notify(t('study.tile.title'), studyErrorMessage(e, t));
           return;
         }
-        const forgotten = current.lessonTitle
-          ? t('study.lessonTitled', { number: current.lessonNumber, title: current.lessonTitle })
-          : t('study.lesson', { number: current.lessonNumber });
-        const finish = await confirmDialog(
-          t('study.home.forgottenTitle'),
-          t('study.home.forgottenBody', { lesson: forgotten }),
-          t('study.home.finishAndStart'),
-        );
-        if (!finish) return;
-        await finishStudySession(current.id);
-        const created = await openStudySession(unitId, lesson.chapterId, start);
-        openSession(created.session.id);
-      } catch (e2: any) {
-        if (!hierarchyAccessDenied(e2)) notify(t('study.tile.title'), studyErrorMessage(e2, t));
-        void load();
+        try {
+          // Contrat §4.3 : relire `/study/me` pour retrouver la séance qui bloque.
+          const fresh = await getStudyMe();
+          const current = fresh.assemblies.find((x) => x.unitId === unitId)?.currentSession;
+          if (!current) {
+            notify(t('study.tile.title'), studyErrorMessage(e, t));
+            return;
+          }
+          const forgotten = lessonLabelOf(t, current.lessonNumber, current.lessonTitle);
+          const finish = await confirmDialog(
+            t('study.home.forgottenTitle'),
+            t('study.home.forgottenBody', { lesson: forgotten }),
+            t('study.home.finishAndStart'),
+          );
+          if (!finish) return;
+          await finishStudySession(current.id);
+          const created = await openStudySession(unitId, lesson.chapterId, start, { meetingDate: today, clientId });
+          void runSync('manual');
+          openSession(created.session.id);
+        } catch (e2: any) {
+          if (!hierarchyAccessDenied(e2)) notify(t('study.tile.title'), studyErrorMessage(e2, t));
+          void runSync('manual');
+        }
       }
     } finally {
       setOpening(null);
     }
   };
 
-  const anyParticipant = assemblies.some((a) => a.participant);
-  // D-BER-01 (JP 29/10) : assemblées dirigées (gratuite d'abord, puis par nom — RG-BER-16) ; les
-  // assemblées où l'appelant n'est que répondant gardent leur rendu (RG-BER-25).
-  const led = sortLed(assemblies.filter((a) => a.leader));
-  const chosen = led.find((a) => a.unitId === selected) ?? null;
-  const answering = assemblies.filter((a) => !a.leader);
+  /**
+   * D-HL-01 (JP 07/12, §7.4) — le répondant choisit la leçon : copie locale (assemblée, leçon toutes langues, jour
+   * de réunion), départ = première question non couverte de l'assemblée ; rouverte si elle existe déjà (RG-HL-37).
+   */
+  const onPickLesson = async (a: StudyOfflineAssembly, unit: StudyOfflineUnit, lesson: StudyOfflineLesson) => {
+    setPicking(null);
+    if (!content) return;
+    const covered = coveredOf(content, a);
+    try {
+      const copy = await openLocalCopy({
+        mode: 'OFFLINE',
+        unitId: a.unitId,
+        lesson,
+        unit,
+        meetingDate: meetingDay(new Date()),
+        firstQuestionNumber: nextStartNumber(lesson, covered),
+        sessionId: null,
+        unitName: a.unitName,
+      });
+      if (copy.sessionId && copy.mode === 'SESSION') openSession(copy.sessionId);
+      else openLocal(copy.clientId);
+    } catch (e) {
+      // D-HL-40 (b) (JP 08/12) : disque plein → `errors.saveFailed`, l'écran reste ouvert.
+      notify(t('study.tile.title'), isStudyDiskFull(e) ? t('errors.saveFailed') : t('offline.errors.generic'));
+    }
+  };
+
+  const noPackage = active && !pkg.state;
 
   return (
     <ScreenShell
@@ -339,6 +429,7 @@ export default function StudyHomeScreen() {
       </View>
       <Text style={styles.kicker}>{t('study.kicker')}</Text>
       <Text style={styles.title}>{t('study.tile.title')}</Text>
+      {writeFailed ? <ErrorBanner message={t('errors.saveFailed')} /> : null}
 
       {!active ? (
         <Card variant="paper2" style={styles.empty}>
@@ -349,28 +440,44 @@ export default function StudyHomeScreen() {
             {t('study.home.join')}
           </Text>
         </Card>
-      ) : loading ? (
-        <View style={styles.loadingBox}>
-          <ActivityIndicator color={colors.moss} />
-        </View>
-      ) : (
-        <>
-          {!!error && <ErrorBanner message={error} onRetry={load} />}
-
-          {/* RG-BER-15 (JP 29/10) : sélecteur seulement pour un dirigeant d'au moins deux assemblées. */}
-          {led.length >= 2 && (
-            <AssemblyPicker assemblies={led} selected={selected} onSelect={(id) => void onSelect(id)} />
+      ) : noPackage ? (
+        // RG-HL-30 : premier lancement de cette version sans réseau — un texte, jamais un spinner sans fin.
+        <Card variant="paper2" style={styles.empty}>
+          <Ionicons name="cloud-download-outline" size={26} color={colors.ink3} />
+          <Text style={styles.emptyText}>{t('study.offline.noPackage')}</Text>
+          {net.online && syncRun.running && (
+            <View style={styles.inlineRow}>
+              <ActivityIndicator size="small" color={colors.moss} />
+              <Text style={styles.muted}>{t('study.offline.downloading')}</Text>
+            </View>
           )}
+        </Card>
+      ) : null}
+      {active && noPackage && (
+        // Revue OFF-1 (JP 07/12) : sans paquet, ce qui est DÉJÀ sur le téléphone (brouillons migrés D-ETU-11, copies et
+        // séances locales) reste ouvrable — rien n'est caché faute de téléchargement.
+        <>
+          <MyOfflineCopies copies={local.copies} onOpenSession={openSession} onOpenLocal={openLocal} />
+          <LocalPilotList pilots={local.pilots} onOpenLocal={openLocal} />
+        </>
+      )}
+      {!active || noPackage ? null : (
+        <>
+          {/* RG-BER-15 (JP 29/10) : sélecteur seulement pour un dirigeant d'au moins deux assemblées. */}
+          {led.length >= 2 && <AssemblyPicker assemblies={led} selected={chosenId} onSelect={onSelect} />}
 
           {chosen && (
             <LeaderAssembly
               key={chosen.unitId}
               assembly={chosen}
-              data={unitData?.unitId === chosen.unitId ? unitData : null}
+              data={unitData}
+              pilots={local.pilots.filter((p) => p.unitId === chosen.unitId)}
+              online={net.online}
               opening={opening}
               onOpenSession={openSession}
+              onOpenLocal={openLocal}
               onStart={(u, lesson) => void onStart(chosen.unitId, u, lesson)}
-              onReload={() => void load()}
+              onReload={() => void runSync('manual')}
             />
           )}
 
@@ -379,9 +486,21 @@ export default function StudyHomeScreen() {
               key={a.unitId}
               assembly={a}
               showName={assemblies.length > 1}
+              canPick={!!content && a.participant}
+              copies={local.copies.filter((c) => c.unitId === a.unitId)}
               onOpenSession={openSession}
+              onOpenLocal={openLocal}
+              onPick={() => setPicking(a)}
             />
           ))}
+
+          {/* Revue OFF-1 (JP 07/12) : copies d'aucune assemblée affichée (brouillon migré sans assemblée connue,
+              assemblée quittée) — toujours visibles et ouvrables. */}
+          <MyOfflineCopies
+            copies={local.copies.filter((c) => !c.unitId || !assemblies.some((a) => a.unitId === c.unitId))}
+            onOpenSession={openSession}
+            onOpenLocal={openLocal}
+          />
 
           {briefing && (
             <BriefingSheet
@@ -392,6 +511,15 @@ export default function StudyHomeScreen() {
                 setBriefing(null);
                 void doStart(b.unitId, b.lesson, start);
               }}
+            />
+          )}
+
+          {picking && content && (
+            <PickLessonSheet
+              assembly={picking}
+              content={content}
+              onClose={() => setPicking(null)}
+              onPick={(unit, lesson) => void onPickLesson(picking, unit, lesson)}
             />
           )}
 
@@ -409,10 +537,260 @@ export default function StudyHomeScreen() {
 
           {localities.length > 0 && <CityEntry localities={localities} />}
 
-          {assemblies.length === 0 && !error && <Overview rows={overview} />}
+          {assemblies.length === 0 &&
+            (overview.data ? (
+              <Overview rows={overview.data} />
+            ) : (
+              <Card variant="paper2" style={styles.empty}>
+                <Ionicons name="cloud-offline-outline" size={26} color={colors.ink3} />
+                <Text style={styles.emptyText}>{overview.loading ? t('study.offline.downloading') : t('offline.onlineOnly')}</Text>
+              </Card>
+            ))}
         </>
       )}
     </ScreenShell>
+  );
+}
+
+/**
+ * D-HL-01 / RG-HL-26 (JP 07/12, §7.4) — « Choisir la leçon » : le catalogue de l'assemblée (une version par unité,
+ * langue de l'assemblée d'abord), unité par unité, avec l'état de chaque leçon (faite, en cours, à faire) et la
+ * « Leçon suivante » mise en avant. AUCUNE leçon n'est verrouillée pour un membre : il suit son dirigeant.
+ */
+function PickLessonSheet({
+  assembly,
+  content,
+  onClose,
+  onPick,
+}: {
+  assembly: StudyOfflineAssembly;
+  content: StudyOfflineContent;
+  onClose: () => void;
+  onPick: (unit: StudyOfflineUnit, lesson: StudyOfflineLesson) => void;
+}) {
+  const { t } = useLanguage();
+  const catalog = useMemo(() => assemblyCatalog(content, assembly), [content, assembly]);
+  const covered = useMemo(() => coveredOf(content, assembly), [content, assembly]);
+  const next = nextLessonOf(catalog.map((u) => ({ ...u, locked: false })));
+  const resolve = (chapterId: string) => lessonByChapter(content, chapterId);
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>{t('study.offline.pickLesson')}</Text>
+          <Text style={styles.modalHint}>{t('study.offline.pickLessonHint')}</Text>
+          <ScrollView style={styles.modalScroll} contentContainerStyle={{ gap: 8, paddingBottom: 4 }}>
+            {catalog.length === 0 && <Text style={styles.muted}>{t('study.home.noCatalog')}</Text>}
+            {catalog.map((u) => (
+              <View key={u.unit.moduleId} style={{ gap: 6 }}>
+                <Text style={styles.startTitle}>{[u.unit.code, u.unit.name].filter(Boolean).join(' · ')}</Text>
+                {u.unit.lessons.map((l) => {
+                  const r = resolve(l.chapterId);
+                  if (!r) return null;
+                  const done = lessonDone(r.lesson, covered);
+                  const started = !done && r.lesson.topLevelNumbers.some((n) => covered.has(`${r.lesson.lessonKey}#Q${n}`));
+                  const isNext = next?.lesson.chapterId === l.chapterId;
+                  return (
+                    <Pressable
+                      key={l.chapterId}
+                      onPress={() => onPick(r.unit, r.lesson)}
+                      style={({ pressed }) => [styles.lessonRow, isNext && styles.lessonRowNext, { opacity: pressed ? 0.85 : 1 }]}
+                    >
+                      <Ionicons
+                        name={done ? 'checkmark-circle' : started ? 'time-outline' : 'ellipse-outline'}
+                        size={20}
+                        color={done || started ? colors.moss : colors.ink3}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.lessonTitle}>{lessonLabelOf(t, l.number, l.title)}</Text>
+                        <Text style={[styles.statusText, (done || started || isNext) && styles.statusTextOn]}>
+                          {isNext
+                            ? t('study.offline.nextLesson')
+                            : t(done ? 'study.home.lessonDone' : started ? 'study.home.lessonInProgress' : 'study.home.lessonTodo')}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+          </ScrollView>
+          <Button label={t('common.cancel')} variant="ghost" onPress={onClose} fullWidth height={44} style={{ marginTop: 12 }} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** État de synchronisation court d'un objet local (liste « sur ce téléphone »). */
+function localSyncLabel(
+  o: { server: LocalCopy['server']; changedAt: string; rejected: LocalCopy['rejected'] },
+  t: (k: string, o?: any) => string,
+): string {
+  if (o.rejected) {
+    const reason = offlineFailureReason({ status: 200, code: o.rejected.code, message: o.rejected.message }, t);
+    return t('study.offline.rejected', { reason });
+  }
+  return isLocalSynced(o) ? t('study.offline.synced') : t('study.offline.waiting');
+}
+
+/**
+ * D-HL-01 / RG-HL-38 (JP 07/12, §7.4) — « Mes séances sur ce téléphone » : copies locales (30 jours, purge du
+ * chargement) avec leçon, date de réunion, état de synchronisation et note du serveur quand elle est arrivée.
+ */
+function MyOfflineCopies({
+  copies,
+  onOpenSession,
+  onOpenLocal,
+}: {
+  copies: LocalCopy[];
+  onOpenSession: (id: string) => void;
+  onOpenLocal: (clientId: string) => void;
+}) {
+  const { t, language } = useLanguage();
+  const shown = copies
+    .filter((c) => Object.keys(c.answers).length > 0 || c.mode === 'OFFLINE')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  if (shown.length === 0) return null;
+  return (
+    <>
+      <Label style={styles.blockLabel}>{t('study.offline.myOfflineTitle')}</Label>
+      {shown.map((c) => {
+        // Revue OFF-1 (JP 07/12) : note du serveur seulement sur une séance corrigée (RG-HL-38, officialServerScore).
+        const official = officialServerScore(c);
+        const serverScore = official != null && official.maxScore != null;
+        const sid = c.sessionId ?? c.server?.sessionId ?? null;
+        // Une copie de séance du serveur (ou de rattrapage) se rouvre sur l'écran de séance ; une copie née sur
+        // le téléphone, sur l'écran local.
+        const onPress = () => (c.mode !== 'OFFLINE' && sid ? onOpenSession(sid) : onOpenLocal(c.clientId));
+        return (
+          <Pressable key={c.clientId} onPress={onPress} style={({ pressed }) => [styles.row, { opacity: pressed ? 0.9 : 1 }]}>
+            <View style={styles.rowIcon}>
+              <Ionicons name="phone-portrait-outline" size={18} color={colors.moss} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowTitle} numberOfLines={2}>
+                {lessonLabelOf(t, c.labels.lessonNumber, c.labels.lessonTitle || null)}
+              </Text>
+              <Text style={styles.rowMeta} numberOfLines={2}>
+                {[
+                  c.labels.moduleName,
+                  c.meetingDate ? fmtIsoDay(c.meetingDate, t) : null,
+                  localSyncLabel(c, t),
+                  serverScore
+                    ? t('study.score', { score: fmtPoints(official!.score, language), max: fmtPoints(official!.maxScore!, language) })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+          </Pressable>
+        );
+      })}
+    </>
+  );
+}
+
+/** §7.5.1 — séances du pilote nées sur ce téléphone pour cette assemblée. */
+function LocalPilotList({ pilots, onOpenLocal }: { pilots: LocalPilotSession[]; onOpenLocal: (clientId: string) => void }) {
+  const { t } = useLanguage();
+  if (pilots.length === 0) return null;
+  const sorted = [...pilots].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return (
+    <>
+      <Label style={styles.blockLabel}>{t('study.offline.pilotTitle')}</Label>
+      {sorted.map((p) => (
+        <Pressable key={p.clientId} onPress={() => onOpenLocal(p.clientId)} style={({ pressed }) => [styles.row, { opacity: pressed ? 0.9 : 1 }]}>
+          <View style={styles.rowIcon}>
+            <Ionicons name="phone-portrait-outline" size={18} color={colors.moss} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowTitle} numberOfLines={2}>
+              {lessonLabelOf(t, p.labels.lessonNumber, p.labels.lessonTitle || null)}
+            </Text>
+            <Text style={styles.rowMeta} numberOfLines={2}>
+              {[
+                fmtIsoDay(p.meetingDate, t),
+                t(p.finishedAt ? 'study.offline.statusClosed' : p.correctionAt ? 'study.offline.statusCorrecting' : 'study.offline.statusAnswering'),
+                localSyncLabel(p, t),
+              ].join(' · ')}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+        </Pressable>
+      ))}
+    </>
+  );
+}
+
+/**
+ * D-HL-07 / RG-HL-13 (JP 07/12, §7.5.1) — « Séances déclarées par les membres » : confirmer ou supprimer, EN LIGNE
+ * seulement (§7.10) ; ensuite l'état est retéléchargé.
+ */
+function UnconfirmedCard({ sessions, online }: { sessions: StudySessionSummary[]; online: boolean }) {
+  const { t } = useLanguage();
+  const [busy, setBusy] = useState<string | null>(null);
+  if (sessions.length === 0) return null;
+  const act = async (s: StudySessionSummary, kind: 'confirm' | 'delete') => {
+    if (busy) return;
+    if (kind === 'delete') {
+      const ok = await confirmDialog(t('study.offline.delete'), t('study.offline.deleteConfirm'), t('study.offline.delete'), true);
+      if (!ok) return;
+    }
+    setBusy(s.id);
+    try {
+      if (kind === 'confirm') await confirmOfflineStudySession(s.id);
+      else await deleteOfflineStudySession(s.id);
+      notify(t('study.tile.title'), t(kind === 'confirm' ? 'study.offline.confirmDone' : 'study.offline.deleted'));
+      void runSync('manual');
+    } catch (e: any) {
+      if (!hierarchyAccessDenied(e)) {
+        notify(t('study.tile.title'), isTransportFailure(e) ? t('offline.onlineOnlyHint') : studyErrorMessage(e, t));
+      }
+      void runSync('manual');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card variant="tinted" style={styles.nextCard}>
+      <Label style={{ color: colors.mossSoft }}>{t('study.offline.unconfirmedTitle')}</Label>
+      <Text style={styles.rowMeta}>{t('study.offline.unconfirmedHint')}</Text>
+      {!online && <Text style={styles.rowMeta}>{t('offline.onlineOnly')}</Text>}
+      {sessions.map((s) => (
+        <View key={s.id} style={styles.unconfirmedRow}>
+          <View style={styles.titleRow}>
+            <Text style={[styles.rowTitle, { flexShrink: 1 }]} numberOfLines={2}>
+              {lessonLabelOf(t, s.lessonNumber, s.lessonTitle)}
+            </Text>
+            <Text style={styles.historicalPill}>{t('study.offline.unconfirmedBadge')}</Text>
+          </View>
+          <Text style={styles.rowMeta}>
+            {[s.meetingDate ? fmtIsoDay(s.meetingDate, t) : fmtInstantDay(s.openedAt, t), t('study.offline.copies', { count: s.copyCount })].join(' · ')}
+          </Text>
+          <View style={styles.inlineRow}>
+            <Button
+              label={t('study.offline.confirm')}
+              variant="soft"
+              height={38}
+              disabled={!online || !!busy}
+              loading={busy === s.id}
+              onPress={() => void act(s, 'confirm')}
+            />
+            <Button
+              label={t('study.offline.delete')}
+              variant="ghost"
+              height={38}
+              disabled={!online || !!busy}
+              onPress={() => void act(s, 'delete')}
+            />
+          </View>
+        </View>
+      ))}
+    </Card>
   );
 }
 
@@ -427,12 +805,12 @@ type UnitData = {
  * D-BER-02 / D-BER-07 (JP 29/10) — pilotage refusé sur cette assemblée (pas l'assemblée gratuite
  * du dirigeant, sans Caleb). Droit lu du SERVEUR (`pilotLock` / `canPilot`, absents = libre).
  */
-function pilotLocked(a: StudyAssembly): boolean {
+function pilotLocked(a: StudyOfflineAssembly): boolean {
   return a.leader && (a.pilotLock != null || a.canPilot === false);
 }
 
 /** RG-BER-16 (JP 29/10) — assemblée gratuite d'abord, puis par nom. */
-function sortLed(led: StudyAssembly[]): StudyAssembly[] {
+function sortLed(led: StudyOfflineAssembly[]): StudyOfflineAssembly[] {
   return [...led].sort((a, b) => {
     const fa = a.free ? 0 : 1;
     const fb = b.free ? 0 : 1;
@@ -444,7 +822,7 @@ function sortLed(led: StudyAssembly[]): StudyAssembly[] {
  * RG-BER-17 (JP 29/10) — choix par défaut : `wanted` (choix mémorisé) s'il est encore dirigé ; sinon
  * la première assemblée avec une séance en cours ; sinon la gratuite ; sinon la première.
  */
-function pickDefaultLed(led: StudyAssembly[], wanted: string | null): string | null {
+function pickDefaultLed(led: StudyOfflineAssembly[], wanted: string | null): string | null {
   if (led.length === 0) return null;
   if (wanted && led.some((a) => a.unitId === wanted)) return wanted;
   return (led.find((a) => a.currentSession) ?? led.find((a) => a.free) ?? led[0]).unitId;
@@ -722,7 +1100,7 @@ function AssemblyPicker({
   selected,
   onSelect,
 }: {
-  assemblies: StudyAssembly[];
+  assemblies: StudyOfflineAssembly[];
   selected: string | null;
   onSelect: (unitId: string) => void;
 }) {
@@ -772,7 +1150,7 @@ function CurrentCard({
 }: {
   current: StudySessionSummary;
   action: string;
-  language: StudyAssembly['language'];
+  language: StudyOfflineAssembly['language'];
   onPress: () => void;
 }) {
   const { t } = useLanguage();
@@ -826,15 +1204,22 @@ function CatchUpBlock({ catchUps, onOpenSession }: { catchUps: StudyCatchUp[]; o
 function LeaderAssembly({
   assembly,
   data,
+  pilots,
+  online,
   opening,
   onOpenSession,
+  onOpenLocal,
   onStart,
   onReload,
 }: {
-  assembly: StudyAssembly;
+  assembly: StudyOfflineAssembly;
   data: UnitData | null;
+  /** D-HL-08 (JP 07/12) : séances du pilote nées sur ce téléphone pour cette assemblée. */
+  pilots: LocalPilotSession[];
+  online: boolean;
   opening: string | null;
   onOpenSession: (id: string) => void;
+  onOpenLocal: (clientId: string) => void;
   onStart: (unit: StudyUnitForAssembly, lesson: StudyLesson) => void;
   /** D-HIS-08 (JP 30/11) : relecture après la suppression d'une séance historique. */
   onReload: () => void;
@@ -909,10 +1294,13 @@ function LeaderAssembly({
 
       <CatchUpBlock catchUps={catchUps} onOpenSession={onOpenSession} />
 
+      {/* D-HL-07 (JP 07/12) : séances déclarées hors ligne par des membres seuls, à confirmer par le dirigeant. */}
+      <UnconfirmedCard sessions={assembly.unconfirmedSessions} online={online} />
+      <LocalPilotList pilots={pilots} onOpenLocal={onOpenLocal} />
+
       {!data ? (
-        <View style={styles.loadingBox}>
-          <ActivityIndicator color={colors.moss} />
-        </View>
+        // RG-HL-30 (JP 07/12) : contenu pas encore téléchargé — un texte, jamais un spinner sans fin.
+        <Text style={styles.muted}>{t('study.offline.noPackage')}</Text>
       ) : (
         <>
           {locked && <CalebAssemblyLock compact body={t('study.lock.pilotCaleb')} />}
@@ -1090,6 +1478,8 @@ function LeaderAssembly({
                           <StudyLanguagePill language={s.moduleLanguage} />
                         )}
                         {historical && <Text style={styles.historicalPill}>{t('study.historicalBadge')}</Text>}
+                        {/* D-HL-07 (JP 07/12) : séance née d'une synchronisation hors ligne. */}
+                        {(s.offline ?? false) && <Text style={styles.historicalPill}>{t('study.offline.offlineBadge')}</Text>}
                       </View>
                       <Text style={styles.rowMeta} numberOfLines={1}>
                         {[
@@ -1158,11 +1548,21 @@ const STATUS_KEYS: Record<LessonStatus, string> = {
 function ParticipantSection({
   assembly,
   showName,
+  canPick,
+  copies,
   onOpenSession,
+  onOpenLocal,
+  onPick,
 }: {
-  assembly: StudyAssembly;
+  assembly: StudyOfflineAssembly;
   showName: boolean;
+  /** D-HL-01 (JP 07/12) : contenu présent et appelant répondant de l'assemblée. */
+  canPick: boolean;
+  /** Copies locales de l'appelant dans cette assemblée. */
+  copies: LocalCopy[];
   onOpenSession: (id: string) => void;
+  onOpenLocal: (clientId: string) => void;
+  onPick: () => void;
 }) {
   const { t } = useLanguage();
   const current = assembly.currentSession;
@@ -1186,6 +1586,22 @@ function ParticipantSection({
         </Card>
       ) : null}
       <CatchUpBlock catchUps={catchUps} onOpenSession={onOpenSession} />
+      {/* D-HL-01 (JP 07/12, §7.4) : toujours présent pour un répondant — la séance n'apparaît pas sans réseau. */}
+      {canPick && (
+        <Pressable onPress={onPick} style={({ pressed }) => [styles.row, { opacity: pressed ? 0.9 : 1 }]}>
+          <View style={styles.rowIcon}>
+            <Ionicons name="list-outline" size={19} color={colors.moss} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowTitle}>{t('study.offline.pickLesson')}</Text>
+            <Text style={styles.rowMeta} numberOfLines={3}>
+              {t('study.offline.pickLessonHint')}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+        </Pressable>
+      )}
+      <MyOfflineCopies copies={copies} onOpenSession={onOpenSession} onOpenLocal={onOpenLocal} />
     </View>
   );
 }
@@ -1291,6 +1707,8 @@ function Overview({ rows }: { rows: StudyAssemblyOverview[] }) {
 
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center' },
+  inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  unconfirmedRow: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.hair, gap: 2 },
   kicker: {
     marginTop: 10,
     fontFamily: fonts.mono,

@@ -24,7 +24,7 @@ import { goalName } from '@/utils/goalName';
 import { isSecretariat, MODULE_ROLE_LABELS, type ModuleRole } from '@/services/authApi';
 import {
   fetchGoalSubmissionSummary, listUsers, listUnits,
-  type AdminUserResponse, type GoalSubmissionSummary, type UnitResponse,
+  type AdminUserResponse, type GoalSubmissionSummary, type UnitResponse, type UsersPage,
 } from '@/services/adminApi';
 import SelectField from '@/components/SelectField';
 import {
@@ -37,16 +37,35 @@ import {
   type PledgeResponse,
 } from '@/services/goalsApi';
 import { confirmDialog, notify } from '@/utils/dialogs';
+import { useNetworkStatus } from '@/services/offline/network';
 import {
   fetchRequestContext,
   type RequestNodeOption,
   type StructureRequestContext,
 } from '@/services/structureRequestsApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { GOALS_ACTIVE_MAX_AGE_MS, GOALS_ACTIVE_RESOURCE } from '@/services/offline/goalsLocal';
+import {
+  LEAD_AGE_LONG,
+  LEAD_AGE_SHORT,
+  LEAD_MEMBERS_CONTEXT,
+  LEAD_ORG_UNITS,
+  leadMembersGoals,
+  leadMembersList,
+  leadMembersSubmission,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /**
  * Membres (Lot S1 — 21/07) : annuaire du périmètre de la personne connectée. La liste est SCOPÉE
  * côté backend (sous-arbre superviseur + unités visibles) — un membre simple ne voit que lui-même,
  * un dirigeant voit son périmètre. Invitation réservée aux managers (canManageUsers).
+ *
+ * D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — 1ʳᵉ page de la liste du filtre courant et résumé de soumission
+ * gardés à l'ouverture (index LRU `lead.details-idx`), assemblées (`lead.org.units`), contexte des filtres
+ * (`lead.members.context`) et fiche objectifs d'un membre déjà ouverte. Hors ligne, un filtre jamais consulté dit
+ * « Pas encore enregistré… » ; « Charger plus », relance et déverrouillage restent en ligne.
  */
 export default function MembresScreen() {
   const insets = useSafeAreaInsets();
@@ -59,25 +78,20 @@ export default function MembresScreen() {
       ? { id: params.cityId, name: typeof params.cityName === 'string' ? params.cityName : '' }
       : null,
   );
-  const [users, setUsers] = useState<AdminUserResponse[]>([]);
-  const [units, setUnits] = useState<UnitResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { online } = useNetworkStatus();
   const [refreshing, setRefreshing] = useState(false);
   // JP 31/07 — tout est filtré et paginé CÔTÉ SERVEUR : la liste peut compter des milliers de
   // personnes, on ne la charge plus d'un bloc pour filtrer en mémoire.
   const [searchInput, setSearchInput] = useState('');   // ce qui est tapé
   const [search, setSearch] = useState('');             // ce qui a été SOUMIS (bouton Rechercher)
-  const [context, setContext] = useState<StructureRequestContext | null>(null);
   const [nation, setNation] = useState<RequestNodeOption | null>(null);
   const [region, setRegion] = useState<RequestNodeOption | null>(null);
   const [city, setCity] = useState<RequestNodeOption | null>(null);
-  const [page, setPage] = useState(0);
-  const [last, setLast] = useState(true);
+  // Pages suivantes (« Charger plus », en ligne), rangées sous la ressource de la 1ʳᵉ page : un autre filtre repart à zéro.
+  const [more, setMore] = useState<{ key: string; rows: AdminUserResponse[]; page: number; last: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   // JP 31/07 — cliquer sur une personne ouvre SES engagements du But Quinquennal.
   const [openedMember, setOpenedMember] = useState<AdminUserResponse | null>(null);
-  // JP 14/08 — « X / Y ont soumis », sur tout le périmètre filtré (pas sur les lignes chargées).
-  const [submission, setSubmission] = useState<GoalSubmissionSummary | null>(null);
 
   // La recherche par noms approchés ignore le filtre géographique (décision JP).
   const placeNodeId = search ? undefined : (presetCity ?? city ?? region ?? nation)?.id;
@@ -107,41 +121,62 @@ export default function MembresScreen() {
 
   const PAGE_SIZE = 30;
 
-  const load = useCallback(async () => {
-    const [u, un, ctx, sub] = await Promise.allSettled([
-      listUsers({ size: PAGE_SIZE, page: 0, placeNodeId, search: search || undefined }),
-      listUnits(),
-      fetchRequestContext(),
-      fetchGoalSubmissionSummary({ placeNodeId, search: search || undefined }),
-    ]);
-    if (u.status === 'fulfilled') {
-      setUsers(u.value.content);
-      setLast(u.value.last ?? u.value.content.length < PAGE_SIZE);
-    }
-    if (un.status === 'fulfilled') setUnits(un.value);
-    if (ctx.status === 'fulfilled') {
-      setContext(ctx.value);
-      applyWantedCity(ctx.value);
-    }
-    setSubmission(sub.status === 'fulfilled' ? sub.value : null);
-    setPage(0);
-    setLoading(false);
-  }, [placeNodeId, search, applyWantedCity]);
+  const listResource = leadMembersList(placeNodeId, search);
+  const listRes = useLeadResource<UsersPage>(
+    listResource,
+    ({ timeout }) => listUsers({ size: PAGE_SIZE, page: 0, placeNodeId, search: search || undefined }, { timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT, lru: 'details' },
+  );
+  const unitsRes = useLeadResource<UnitResponse[]>(
+    LEAD_ORG_UNITS,
+    ({ timeout }) => listUnits({}, { timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const contextRes = useLeadResource<StructureRequestContext>(
+    LEAD_MEMBERS_CONTEXT,
+    ({ timeout }) => fetchRequestContext({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  // JP 14/08 — « X / Y ont soumis », sur tout le périmètre filtré (pas sur les lignes chargées).
+  const submissionRes = useLeadResource<GoalSubmissionSummary>(
+    leadMembersSubmission(placeNodeId, search),
+    ({ timeout }) => fetchGoalSubmissionSummary({ placeNodeId, search: search || undefined }, { timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT, lru: 'details' },
+  );
+  const context = contextRes.data;
+  const submission = submissionRes.data;
+  const units = useMemo(() => unitsRes.data ?? [], [unitsRes.data]);
+  const firstPage = listRes.data;
+  const extra = more && more.key === listResource ? more : null;
+  const users = useMemo(
+    () => [...(firstPage?.content ?? []), ...(extra?.rows ?? [])],
+    [firstPage, extra],
+  );
+  const last = extra ? extra.last : firstPage ? (firstPage.last ?? firstPage.content.length < PAGE_SIZE) : true;
+  const loading = listRes.loading && online;
+  const offlineLine = useLeadOfflineLine(listRes);
 
-  useEffect(() => { load(); }, [load]);
+  // Ville demandée : appliquée une fois, dès que le contexte (gardé ou reçu) est là.
+  useEffect(() => {
+    if (context) applyWantedCity(context);
+  }, [context, applyWantedCity]);
 
-  /** Page suivante — le serveur pagine, on empile. */
+  /** Page suivante — le serveur pagine, on empile (en ligne seulement). */
   const loadMore = async () => {
-    if (last || loadingMore) return;
+    if (last || loadingMore || !online) return;
     setLoadingMore(true);
+    const key = listResource;
     try {
-      const next = page + 1;
+      const next = (extra?.page ?? 0) + 1;
       const res = await listUsers({ size: PAGE_SIZE, page: next, placeNodeId, search: search || undefined });
-      setUsers((prev) => [...prev, ...res.content]);
-      setLast(res.last ?? res.content.length < PAGE_SIZE);
-      setPage(next);
+      setMore((prev) => ({
+        key,
+        rows: [...(prev && prev.key === key ? prev.rows : []), ...res.content],
+        page: next,
+        last: res.last ?? res.content.length < PAGE_SIZE,
+      }));
     } catch {
-      setLast(true);
+      setMore((prev) => (prev && prev.key === key ? { ...prev, last: true } : { key, rows: [], page: 0, last: true }));
     } finally {
       setLoadingMore(false);
     }
@@ -149,7 +184,12 @@ export default function MembresScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
+    setMore(null);
+    try {
+      await Promise.allSettled([listRes.refresh(), unitsRes.refresh(), contextRes.refresh(), submissionRes.refresh()]);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const unitName = useMemo(() => {
@@ -187,6 +227,7 @@ export default function MembresScreen() {
         <Text style={styles.title}>{t('membres.title')}</Text>
       </View>
       <Text style={styles.subtitle}>{t('membres.subtitle')}</Text>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {presetCity && !search && (
         <View style={styles.presetRow}>
@@ -307,17 +348,19 @@ export default function MembresScreen() {
             </Card>
           );
         })}
-        {rows.length === 0 && <Text style={styles.empty}>{t('membres.empty')}</Text>}
+        {rows.length === 0 && !!firstPage && <Text style={styles.empty}>{t('membres.empty')}</Text>}
         {!last && (
           <Button
             label={t('membres.loadMore')}
             variant="soft"
             height={46}
             loading={loadingMore}
+            disabled={!online}
             onPress={loadMore}
             style={{ marginTop: 12 }}
           />
         )}
+        {!last && !online && <Text style={styles.empty}>{t('offline.onlineOnly')}</Text>}
       </View>
 
       <MemberGoalsModal
@@ -352,35 +395,31 @@ function MemberGoalsModal({
   onClose: () => void;
 }) {
   const { t } = useLanguage();
-  const [loading, setLoading] = useState(false);
+  // D-HL-24 / RG-HL-47 (JP 07/12, cas G8) : relance et déverrouillage restent EN LIGNE — grisés hors ligne, jamais un
+  // bouton mort qui finit sur une erreur réseau.
+  const { online } = useNetworkStatus();
   const [acting, setActing] = useState(false);
-  // On stocke la NATURE de l'erreur, pas son libellé : la traduction se fait au rendu, ce qui
-  // garde l'effet indépendant de `t` (une dépendance instable relancerait le chargement).
-  const [error, setError] = useState<'forbidden' | 'other' | null>(null);
-  const [data, setData] = useState<MemberGoalsResponse | null>(null);
-  const [goal, setGoal] = useState<ActiveGoal | null>(null);
-
-  useEffect(() => {
-    if (!member) { setData(null); setError(null); return; }
-    let alive = true;
-    setLoading(true);
-    setError(null);
-    (async () => {
-      try {
-        const [g, a] = await Promise.all([fetchMemberGoals(member.id), getActiveGoal()]);
-        if (!alive) return;
-        setData(g);
-        setGoal(a);
-      } catch (e) {
-        if (!alive) return;
-        const status = (e as { response?: { status?: number } })?.response?.status;
-        setError(status === 403 ? 'forbidden' : 'other');
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => { alive = false; };
-  }, [member]);
+  // D-HL-37 (JP 08/12) : fiche gardée à l'ouverture (index LRU `lead.details-idx`), But lu sous son nom exact
+  // (`goals.active`, OFF-4). Hors ligne : fiche déjà ouverte avec « Données du … », sinon « Pas encore enregistré… ».
+  const memberId = member?.id ?? null;
+  const goalsRes = useLeadResource<MemberGoalsResponse>(
+    memberId ? leadMembersGoals(memberId, null) : null,
+    ({ timeout }) => fetchMemberGoals(memberId ?? '', undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT, lru: 'details' },
+  );
+  const goalRes = useOfflineResource<ActiveGoal>(GOALS_ACTIVE_RESOURCE, ({ timeout }) => getActiveGoal({ timeout }), {
+    maxAgeMs: GOALS_ACTIVE_MAX_AGE_MS,
+    revalidateOnFocus: false,
+    enabled: !!member,
+  });
+  const data = goalsRes.data;
+  const goal = goalRes.data;
+  const offlineLine = useLeadOfflineLine(member ? goalsRes : null);
+  const loading = goalsRes.loading && online;
+  // On garde la NATURE de l'erreur, pas son libellé : la traduction se fait au rendu.
+  const errStatus = (goalsRes.error as { response?: { status?: number } } | null)?.response?.status;
+  const error: 'forbidden' | 'other' | null =
+    errStatus === 403 ? 'forbidden' : goalsRes.error && !data && online ? 'other' : null;
 
   const catByCode = useMemo(
     () => new Map((goal?.categories ?? []).map((c) => [c.code, c])),
@@ -454,6 +493,7 @@ function MemberGoalsModal({
           <Text style={styles.modalTitle}>{t('membres.goalsTitle', { name: member?.fullName ?? '' })}</Text>
 
           {loading && <ActivityIndicator color={colors.moss} style={{ marginTop: 20 }} />}
+          {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
           {!loading && error && (
             <Text style={styles.empty}>
               {error === 'forbidden' ? t('membres.goalsNoAccess') : t('membres.goalsError')}
@@ -461,7 +501,7 @@ function MemberGoalsModal({
           )}
           {!loading && !error && empty && <Text style={styles.empty}>{t('membres.goalsEmpty')}</Text>}
 
-          {!loading && !error && !empty && data && (
+          {!loading && !error && !empty && !!data && (
             <View style={{ marginTop: 14, gap: 16 }}>
               <View>
                 <Text style={styles.sectionLabel}>{t('membres.goalsPersonal')}</Text>
@@ -478,6 +518,7 @@ function MemberGoalsModal({
                   variant="soft"
                   height={44}
                   loading={acting}
+                  disabled={!online}
                   onPress={onRemind}
                   iconLeft={<Ionicons name="notifications-outline" size={17} color={colors.mossDeep} />}
                 />
@@ -488,10 +529,12 @@ function MemberGoalsModal({
                   variant="ghost"
                   height={44}
                   loading={acting}
+                  disabled={!online}
                   onPress={onUnlock}
                   iconLeft={<Ionicons name="lock-open-outline" size={17} color={colors.mossDeep} />}
                 />
               )}
+              {!online && <Text style={styles.empty}>{t('offline.onlineOnly')}</Text>}
             </View>
           )}
 
@@ -505,6 +548,7 @@ function MemberGoalsModal({
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 2 },
   title: { fontFamily: fonts.serif, fontSize: 28, color: colors.ink, letterSpacing: -0.4 },
   subtitle: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 4 },

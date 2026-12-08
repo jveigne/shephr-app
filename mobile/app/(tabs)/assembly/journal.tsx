@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, Switch } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,7 +11,12 @@ import ErrorBanner from '@/components/ErrorBanner';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
 import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { getMeeting, listMeetings, type MeetingDetail, type MeetingSummary } from '@/services/assemblyApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { getNetworkSnapshot } from '@/services/offline/network';
+import { readOwned, writeOwned } from '@/services/offline/ownedStore';
+import { FRESH, resMeeting, resMeetings, touchMeetingDetail } from '@/services/offline/assemblyCache';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { toLocalDate } from '@/utils/format';
@@ -35,12 +40,27 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Détails chargés par paquets : un journal annuel compte ~50 réunions, inutile de tout lancer d'un coup. */
 const DETAIL_BATCH = 4;
 
-async function loadDetails(ids: string[]): Promise<MeetingDetail[]> {
-  const out: MeetingDetail[] = [];
-  for (let i = 0; i < ids.length; i += DETAIL_BATCH) {
-    out.push(...(await Promise.all(ids.slice(i, i + DETAIL_BATCH).map(getMeeting))));
+/** Erreur « détails manquants hors ligne » : le journal n'est jamais composé avec des réunions en moins. */
+const OFFLINE_MISSING = 'ASSEMBLY_JOURNAL_OFFLINE_MISSING';
+
+/**
+ * D-HL-16 (JP 07/12, lot OFF-3) : détails lus d'abord en cache (`assembly.meeting.{id}`), puis au serveur pour ceux qui
+ * manquent (écrits en cache, index LRU). Hors ligne avec un détail manquant : rien n'est composé (OFFLINE_MISSING).
+ */
+async function loadDetails(ids: string[], ownerId: string): Promise<MeetingDetail[]> {
+  const cached = await Promise.all(ids.map((id) => readOwned<MeetingDetail>(ownerId, resMeeting(id))));
+  const missing = ids.filter((_, i) => !cached[i]?.value);
+  if (missing.length > 0 && !getNetworkSnapshot().online) throw new Error(OFFLINE_MISSING);
+  const fetched = new Map<string, MeetingDetail>();
+  for (let i = 0; i < missing.length; i += DETAIL_BATCH) {
+    const chunk = await Promise.all(missing.slice(i, i + DETAIL_BATCH).map((id) => getMeeting(id)));
+    for (const d of chunk) {
+      fetched.set(d.id, d);
+      await writeOwned(ownerId, resMeeting(d.id), d);
+      void touchMeetingDetail(ownerId, d.id);
+    }
   }
-  return out;
+  return ids.map((id, i) => cached[i]?.value ?? fetched.get(id)!).filter(Boolean);
 }
 
 /**
@@ -53,9 +73,14 @@ async function loadDetails(ids: string[]): Promise<MeetingDetail[]> {
  * Lecture seule : mêmes données et mêmes gardes que la liste des réunions (RG-ASM-05).
  * D-OFF-02 (JP 27/10) : gratuit pour l'assemblée gratuite du compte ; sur une autre assemblée, un
  * 403 `MODULE_ACCESS_DENIED` / `HIERARCHIE_SUIVI` affiche le verrou Caleb à la place de l'écran.
+ * D-HL-16 / RG-HL-40 (JP 07/12, lot OFF-3, contrat 07_12_2026/04 §6.5) : lecture EN CACHE — réunions de l'année
+ * (`assembly.meetings.{unitId}.{year}`) et détails (`assembly.meeting.{id}`) ; seuls les détails jamais lus sont
+ * demandés au serveur (hors ligne : « Disponible avec du réseau »). Le journal ne reprend que les CR acceptés par le
+ * serveur (document officiel) : un CR encore sur le téléphone n'y est pas.
  */
 export default function AssemblyJournalScreen() {
   const { t, language } = useLanguage();
+  const { me } = useAuth();
   const { unitId, unitName, cityName } = useLocalSearchParams<{
     unitId: string;
     unitName?: string;
@@ -64,44 +89,33 @@ export default function AssemblyJournalScreen() {
 
   const [period, setPeriod] = useState<Period>(() => currentPeriod('month'));
   const [includeAttendees, setIncludeAttendees] = useState(true);
-  const [loaded, setLoaded] = useState<{ year: number; meetings: MeetingSummary[] } | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [error, setError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [locked, setLocked] = useState(false);
+  const [lockedByAction, setLockedByAction] = useState(false);
 
   // Une période tient toujours dans une année : la liste de l'année suffit, filtrée ici.
-  // Tant que l'année affichée n'est pas celle chargée, on considère la liste en cours.
-  useEffect(() => {
-    if (!unitId) return;
-    let active = true;
-    listMeetings(unitId, period.year)
-      .then((meetings) => {
-        if (!active) return;
-        setLoaded({ year: period.year, meetings });
-        setError(null);
-      })
-      .catch((e: any) => {
-        if (!active) return;
-        if (hierarchyAccessDenied(e)) setLocked(true);
-        else setError(e?.response?.data?.message ?? t('assemblyLife.loadFailed'));
-      });
-    return () => {
-      active = false;
-    };
-  }, [unitId, period.year, reloadKey, t]);
+  const yearRes = useOfflineResource<MeetingSummary[]>(
+    unitId ? resMeetings(unitId, period.year) : 'assembly.none',
+    ({ timeout }) => listMeetings(unitId!, period.year, { timeout }),
+    { enabled: !!unitId, maxAgeMs: FRESH.meetings, revalidateOnFocus: false },
+  );
+  const yearMeetings = yearRes.data;
+  const locked = lockedByAction || yearRes.refused || !!hierarchyAccessDenied(yearRes.error);
+  const error =
+    yearMeetings === null && !yearRes.loading && !locked
+      ? getNetworkSnapshot().online
+        ? t('assemblyLife.loadFailed')
+        : t('offline.banner.noData')
+      : null;
 
   // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → relecture (un nouveau 403
   // remet le verrou).
   useEntitlementsChanged(() => {
-    setLocked(false);
-    setReloadKey((k) => k + 1);
+    setLockedByAction(false);
+    void yearRes.refresh();
   });
 
-  const yearMeetings = loaded?.year === period.year ? loaded.meetings : null;
   const retry = () => {
-    setError(null);
-    setReloadKey((k) => k + 1);
+    void yearRes.refresh();
   };
 
   const inPeriod = useMemo(() => {
@@ -116,10 +130,13 @@ export default function AssemblyJournalScreen() {
   const changeKind = (kind: Periodicity) => setPeriod(currentPeriod(kind));
 
   const onGenerate = async () => {
-    if (!unitId || inPeriod.length === 0) return;
+    if (!unitId || !me?.id || inPeriod.length === 0) return;
     setGenerating(true);
     try {
-      const details = await loadDetails(inPeriod.map((m) => m.id));
+      const details = await loadDetails(
+        inPeriod.map((m) => m.id),
+        me.id,
+      );
       const html = buildJournalHtml(
         {
           unitName: unitName || details[0]?.unitName || '',
@@ -144,7 +161,11 @@ export default function AssemblyJournalScreen() {
       }
     } catch (e: any) {
       if (hierarchyAccessDenied(e)) {
-        setLocked(true);
+        setLockedByAction(true);
+        return;
+      }
+      if (e?.message === OFFLINE_MISSING) {
+        notify(t('common.appName'), t('offline.onlineOnlyHint'));
         return;
       }
       notify(t('common.appName'), e?.response?.data?.message ?? t('assemblyLife.journal.failed'));
@@ -219,7 +240,7 @@ export default function AssemblyJournalScreen() {
         </View>
 
         <View style={styles.countRow}>
-          {yearMeetings === null && !error ? (
+          {yearMeetings === null && yearRes.loading ? (
             <ActivityIndicator color={colors.moss} />
           ) : (
             <Text style={styles.countText}>

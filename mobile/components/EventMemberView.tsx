@@ -13,16 +13,13 @@ import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useEventCatalog } from '@/hooks/useEventCatalog';
-import { getEventStats, type EventResponse } from '@/services/eventsApi';
-import { flushEventQueue, useEventQueue } from '@/services/eventQueue';
+import { getEventStats, type EventResponse, type EventStatsResponse } from '@/services/eventsApi';
+import { runSync } from '@/services/offline/orchestrator';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useEventsSyncTick } from '@/services/offline/eventsLocal';
+import { MEMBER_STATS_MAX_AGE_MS, memberStatsResource } from '@/services/offline/eventsCache';
 import { eventActionMessage } from '@/utils/eventErrors';
 import { monthLocal, todayLocal } from '@/utils/events';
-
-interface AssemblyCounts {
-  month: string;
-  monthCount: number;
-  yearCount: number;
-}
 
 /**
  * D-EVT-14 (JP 14/10) — VUE DU SIMPLE MEMBRE : « Mes actions (niveau assemblée) » de la spec
@@ -44,6 +41,9 @@ interface AssemblyCounts {
  *       statuts et types — ses programmés à clôturer (RG-EVT-05), ses annulés, ses réalisés d'un
  *       type non évangélique, absents des deux listes précédentes, s'y ouvrent encore.</li>
  * </ul>
+ * D-HL-15 / RG-HL-40 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5.4) : tout s'ouvre depuis le téléphone —
+ * compteurs `events.memberstats.{année}`, listes `events.list.*` / `events.mine.*`, catalogue — puis se revalide ;
+ * déclarer / programmer fonctionnent hors ligne (file), « Voir plus » demande le réseau.
  * Ses propres actions portent « Mon action » ; le détail (`app/events/[id]`) n'ouvre modifier /
  * supprimer / marquer réalisé / annuler que si le serveur dit `canEdit`. Ni descente statistique,
  * ni sélecteur de nœud, ni évènement d'un autre niveau : `includeAncestors=false` est envoyé
@@ -57,15 +57,38 @@ export default function EventMemberView() {
   const active = hasEvents && !!userId;
   const catalog = useEventCatalog(active ? userId : null);
   const scopes = catalog.scopes;
-  const queue = useEventQueue(userId);
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  // Un envoi réussi de la file entre dans les listes serveur : il recharge tout, comme un retour.
-  const reloadKey = refreshKey + queue.syncedCount;
+  // Un envoi accepté entre dans les listes serveur : il recharge tout, comme un retour.
+  const reloadKey = refreshKey + useEventsSyncTick();
 
-  const [counts, setCounts] = useState<AssemblyCounts | null>(null);
-  const [countsError, setCountsError] = useState<string | null>(null);
+  const month = monthLocal();
+  const year = month.slice(0, 4);
+  // `useOfflineResource` garde la dernière fonction reçue (réf.) : pas besoin de la mémoriser.
+  const fetchStats = ({ timeout }: { timeout: number }) =>
+    getEventStats({ from: `${year}-01-01`, to: `${year}-12-31` }, { timeout });
+  const stats = useOfflineResource<EventStatsResponse>(memberStatsResource(year), fetchStats, {
+    enabled: active,
+    maxAgeMs: MEMBER_STATS_MAX_AGE_MS,
+    revalidateOnFocus: false,
+  });
+  const counts = stats.data
+    ? {
+        month,
+        monthCount: stats.data.byMonth[Number(month.slice(5, 7)) - 1]?.count ?? 0,
+        yearCount: stats.data.total.count,
+      }
+    : null;
+  const countsError = !stats.data && stats.error ? eventActionMessage(stats.error, t) : null;
+  const { refresh: refreshStats } = stats;
+  // Retour sur l'écran, envoi accepté : les compteurs se revalident avec les listes (le montage a déjà le sien).
+  const seenReload = useRef(reloadKey);
+  useEffect(() => {
+    if (seenReload.current === reloadKey) return;
+    seenReload.current = reloadKey;
+    void refreshStats();
+  }, [reloadKey, refreshStats]);
   const [savedClientIds, setSavedClientIds] = useState<ReadonlySet<string>>(() => new Set());
 
   // Le premier focus coïncide avec le montage, où chaque bloc charge déjà : on ne recharge
@@ -77,31 +100,6 @@ export default function EventMemberView() {
       focusedOnce.current = true;
     }, []),
   );
-
-  // Chaîne de promesse : les mises à jour d'état vivent dans les callbacks de la réponse.
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    const month = monthLocal();
-    const year = month.slice(0, 4);
-    getEventStats({ from: `${year}-01-01`, to: `${year}-12-31` }).then(
-      (res) => {
-        if (!live) return;
-        setCounts({
-          month,
-          monthCount: res.byMonth[Number(month.slice(5, 7)) - 1]?.count ?? 0,
-          yearCount: res.total.count,
-        });
-        setCountsError(null);
-      },
-      (e) => {
-        if (live) setCountsError(eventActionMessage(e, t));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [active, reloadKey, t]);
 
   // Stable : `AgendaBlock` le compte dans les dépendances de son chargement.
   const onSavedLoaded = useCallback((events: EventResponse[]) => {
@@ -115,10 +113,10 @@ export default function EventMemberView() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      // Tirer pour rafraîchir relance aussi la file : c'est le geste naturel « réessayer ».
-      void flushEventQueue();
+      // Tirer pour rafraîchir relance aussi les envois : c'est le geste naturel « réessayer ».
+      void runSync('retry');
       setRefreshKey((k) => k + 1);
-      await catalog.reload();
+      await Promise.all([catalog.reload(), refreshStats()]);
     } finally {
       setRefreshing(false);
     }
@@ -157,7 +155,7 @@ export default function EventMemberView() {
             monthCount={counts?.monthCount ?? null}
             yearCount={counts?.yearCount ?? null}
           />
-          {!!countsError && <ErrorBanner message={countsError} onRetry={() => setRefreshKey((k) => k + 1)} />}
+          {!!countsError && <ErrorBanner message={countsError} onRetry={() => void refreshStats()} />}
 
           {catalog.error && !scopes ? (
             <ErrorBanner message={t('events.tab.loadFailed')} onRetry={catalog.reload} />
@@ -193,7 +191,7 @@ export default function EventMemberView() {
             )
           )}
 
-          <EventQueueBlocks queue={queue} savedClientIds={savedClientIds} />
+          <EventQueueBlocks savedClientIds={savedClientIds} />
 
           {!!userId && (
             <>

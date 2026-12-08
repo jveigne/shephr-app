@@ -19,6 +19,8 @@ export interface PdfReaderProps {
   onLoadComplete?: (numberOfPages: number) => void;
   onPageChanged?: (page: number, numberOfPages: number) => void;
   onError?: (error: unknown) => void;
+  /** D-HL-33 (JP 08/12) : ignorée sur Expo web. */
+  onLoadProgress?: (percent: number) => void;
 }
 
 export function isPdfReaderAvailable(): boolean {

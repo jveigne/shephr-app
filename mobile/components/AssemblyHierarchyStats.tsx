@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +14,15 @@ import { printAndSharePdf } from '@/utils/pdfShare';
 import { toLocalDate } from '@/utils/format';
 import { notify } from '@/utils/dialogs';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { getNetworkSnapshot } from '@/services/offline/network';
+import {
+  LEAD_AGE_MID,
+  leadStats,
+  markCalebLocked,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
+import { useAuth } from '@/contexts/AuthContext';
 
 /**
  * Vie d'assemblée dans la Hiérarchie — D-ASM-18 (JP 08/10).
@@ -52,6 +61,8 @@ export interface AssemblyStatsState {
   generateJournal: (scopeKey: string, scopeLabel: string, unitIds: string[]) => void;
   /** 403 `MODULE_ACCESS_DENIED` / HIERARCHIE_SUIVI reçu : l'écran remplace le bloc par le verrou. */
   denied: boolean;
+  /** D-HL-37 (JP 08/12) : ligne hors ligne (« Données du … » / « Pas encore enregistré… »), null en ligne. */
+  offlineLine: string | null;
 }
 
 /**
@@ -62,45 +73,43 @@ export interface AssemblyStatsState {
  */
 export function useAssemblyHierarchyStats(enabled: boolean, refreshKey: number, period: Period): AssemblyStatsState {
   const { t, language } = useLanguage();
-  const [loaded, setLoaded] = useState<{ key: string; rows: UnitMeetingStats[]; todayIso: string } | null>(null);
-  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
+  const { me } = useAuth();
   const [generating, setGenerating] = useState<string | null>(null);
   // Un 403 HIERARCHIE_SUIVI ferme le bloc jusqu'au prochain tirer-pour-rafraîchir (droit revérifié).
   const [deniedKey, setDeniedKey] = useState<number | null>(null);
 
   const { from, to } = periodRange(period);
-  const dataKey = `${from}|${to}`;
-  const requestKey = `${dataKey}|${refreshKey}|${retryKey}`;
 
-  useEffect(() => {
-    if (!enabled) return;
-    let active = true;
-    getAssemblyStats(from, to)
-      .then((rows) => {
-        if (!active) return;
-        setLoaded({ key: dataKey, rows, todayIso: toLocalDate(new Date()) });
-        setFailure(null);
-      })
-      .catch((e: any) => {
-        if (!active) return;
-        if (hierarchyAccessDenied(e)) {
-          setDeniedKey(refreshKey);
-          return;
-        }
-        setFailure({ key: requestKey, message: e?.response?.data?.message ?? t('assemblyLife.loadFailed') });
-      });
-    return () => {
-      active = false;
-    };
-  }, [enabled, from, to, dataKey, requestKey, refreshKey, t]);
-
-  const current = loaded?.key === dataKey ? loaded : null;
-  const statsById = useMemo(
-    () => (current ? new Map(current.rows.map((r) => [r.unitId, r])) : null),
-    [current],
+  // D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6) : statistiques de la période gardées à l'ouverture (index LRU
+  // `lead.stats-idx`), affichées d'abord depuis le téléphone ; un 403 HIERARCHIE_SUIVI pose le verrou Caleb mémorisé et
+  // retire les statistiques gardées. Jamais recalculées : seule l'alerte des 21 jours est dérivée, comme avant.
+  const res = useLeadResource<UnitMeetingStats[]>(
+    leadStats('asm', { from, to }),
+    ({ timeout }) => getAssemblyStats(from, to, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', enabled, lock: { kind: 'caleb' }, revalidateOnFocus: false },
   );
-  const todayIso = current?.todayIso ?? loaded?.todayIso ?? from;
+  const { refresh } = res;
+  const reload = useCallback(() => {
+    if (getNetworkSnapshot().netOnline) void refresh();
+  }, [refresh]);
+  // Tirer-pour-rafraîchir de l'écran (`refreshKey`) : relecture réseau, les chiffres affichés restent jusqu'à la réponse.
+  const firstKey = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === firstKey.current) return;
+    reload();
+  }, [refreshKey, reload]);
+  // 403 de la route de statistiques : vrai jusqu'à la prochaine réponse 200 (le tirer-pour-rafraîchir revérifie).
+  const deniedNow = hierarchyAccessDenied(res.error) !== null;
+
+  const rows = res.data;
+  const statsById = useMemo(() => (rows ? new Map(rows.map((r) => [r.unitId, r])) : null), [rows]);
+  // Référence de l'alerte des 21 jours : le jour où les chiffres ont été reçus (une donnée gardée n'est pas « d'aujourd'hui »).
+  const todayIso = res.savedAt ? toLocalDate(new Date(res.savedAt)) : from;
+  const failureMessage =
+    res.error && !deniedNow && !rows
+      ? ((res.error as any)?.response?.data?.message ?? t('assemblyLife.loadFailed'))
+      : null;
+  const offlineLine = useLeadOfflineLine(enabled ? res : null);
 
   const generateJournal = async (scopeKey: string, scopeLabel: string, unitIds: string[]) => {
     if (!statsById || generating) return;
@@ -134,6 +143,9 @@ export function useAssemblyHierarchyStats(enabled: boolean, refreshKey: number, 
       if (hierarchyAccessDenied(e)) {
         // Droit retiré entre-temps (fin de période, grâce échue) : verrou, texte neutre (D-ABO-13).
         setDeniedKey(refreshKey);
+        // D-HL-38 (JP 08/12, OFF-6 étape F) : un 403 HIERARCHIE_SUIVI reçu par l'export est mémorisé (`lead.locks`)
+        // et retire aussitôt les statistiques gardées — hors ligne, jamais d'anciens chiffres.
+        if (me?.id) await markCalebLocked(me.id);
         notify(t('common.appName'), t('hierarchy.lock.notActivated'));
         return;
       }
@@ -147,13 +159,14 @@ export function useAssemblyHierarchyStats(enabled: boolean, refreshKey: number, 
     period,
     statsById,
     todayIso,
-    error: failure?.key === requestKey ? failure.message : null,
-    retry: () => setRetryKey((k) => k + 1),
+    error: offlineLine && !rows ? null : failureMessage,
+    retry: reload,
     generating,
     generateJournal: (k, l, ids) => {
       void generateJournal(k, l, ids);
     },
-    denied: deniedKey !== null && deniedKey === refreshKey,
+    denied: deniedNow || (deniedKey !== null && deniedKey === refreshKey),
+    offlineLine,
   };
 }
 
@@ -174,9 +187,10 @@ export function AssemblyStatsBlock({ asm, roots }: { asm: AssemblyStatsState; ro
       </View>
 
       {!!asm.error && <ErrorBanner message={asm.error} onRetry={asm.retry} />}
+      {!!asm.offlineLine && <Text style={styles.savedAt}>{asm.offlineLine}</Text>}
 
       {!agg ? (
-        !asm.error && (
+        !asm.error && !asm.offlineLine && (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.moss} />
           </View>
@@ -286,6 +300,7 @@ const styles = StyleSheet.create({
   alertNames: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink2, marginTop: 2, lineHeight: 16 },
   alertInline: { color: colors.clay },
   note: { fontFamily: fonts.sans, fontSize: 10.5, color: colors.ink3, lineHeight: 14, marginTop: 8 },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 4 },
   unitLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   unitLineText: { flex: 1, fontFamily: fonts.sans, fontSize: 11.5, color: colors.mossSoft },
 });

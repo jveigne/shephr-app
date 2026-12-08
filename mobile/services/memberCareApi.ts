@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 
 // Module Member Care (suivi pastoral) — calque com.excellence.back.membercare.MemberCareDtos.
@@ -124,24 +125,27 @@ export interface ListRecordsParams {
 
 const BASE = '/api/church/member-care';
 
-export async function listStatuses(): Promise<MemberCareStatus[]> {
-  const { data } = await apiClient.get<MemberCareStatus[]>(`${BASE}/statuses`);
-  return data;
+// D-HL-25 (JP 07/12, lot OFF-5) : `cfg` facultatif sur les lectures — délai court de la revalidation hors ligne
+// (`useOfflineResource`). Les écritures de l'écran passent par la file (`services/offline/careLocal`).
+
+export async function listStatuses(cfg?: AxiosRequestConfig): Promise<MemberCareStatus[]> {
+  const { data } = await apiClient.get<MemberCareStatus[]>(`${BASE}/statuses`, cfg);
+  return data ?? [];
 }
 
-export async function listCareUnits(): Promise<MemberCareUnit[]> {
-  const { data } = await apiClient.get<MemberCareUnit[]>(`${BASE}/units`);
-  return data;
+export async function listCareUnits(cfg?: AxiosRequestConfig): Promise<MemberCareUnit[]> {
+  const { data } = await apiClient.get<MemberCareUnit[]>(`${BASE}/units`, cfg);
+  return data ?? [];
 }
 
-export async function listRecords(params: ListRecordsParams = {}): Promise<MemberRecord[]> {
-  const { data } = await apiClient.get<MemberRecord[]>(`${BASE}/records`, { params });
-  return data;
+export async function listRecords(params: ListRecordsParams = {}, cfg?: AxiosRequestConfig): Promise<MemberRecord[]> {
+  const { data } = await apiClient.get<MemberRecord[]>(`${BASE}/records`, { ...cfg, params });
+  return data ?? [];
 }
 
-export async function getRecord(userId: string): Promise<MemberRecordDetail> {
-  const { data } = await apiClient.get<MemberRecordDetail>(`${BASE}/records/${userId}`);
-  return data;
+export async function getRecord(userId: string, cfg?: AxiosRequestConfig): Promise<MemberRecordDetail> {
+  const { data } = await apiClient.get<MemberRecordDetail>(`${BASE}/records/${userId}`, cfg);
+  return { ...data, history: data?.history ?? [], attendances: data?.attendances ?? [] };
 }
 
 /** RG-MCR-08 v2 : DIRIGEANT_UNITE de l'assemblée courante uniquement (sinon 403). */
@@ -156,9 +160,9 @@ export async function changeStatus(userId: string, payload: UpdateStatusRequest)
   return data;
 }
 
-export async function getOverview(): Promise<MemberCareOverviewRow[]> {
-  const { data } = await apiClient.get<MemberCareOverviewRow[]>(`${BASE}/overview`);
-  return data;
+export async function getOverview(cfg?: AxiosRequestConfig): Promise<MemberCareOverviewRow[]> {
+  const { data } = await apiClient.get<MemberCareOverviewRow[]>(`${BASE}/overview`, cfg);
+  return data ?? [];
 }
 
 export async function sendReminder(unitId: string): Promise<void> {

@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, RefreshControl, ActivityIndicator } from 'react-native';
-import { router, useFocusEffect, type Href } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
@@ -23,6 +23,17 @@ import {
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
 import { useCalebAssemblyGate, type LockedAssembly } from '@/hooks/useCalebAssemblyGate';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { offlineDateParams } from '@/services/offline/syncStatus';
+import {
+  CARE_MAX_AGE,
+  CARE_OVERVIEW,
+  CARE_STATUSES,
+  CARE_UNITS,
+  careRecordsResource,
+} from '@/services/offline/care';
+import { careOverlay, careStore, overlayRecord, type CareLocal } from '@/services/offline/careLocal';
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { fmtDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
@@ -49,25 +60,43 @@ function lastUpdated(iso: string | null, t: (k: string) => string): string {
  * web) : assemblées DIRIGÉES absentes de `/units` proposées avec un cadenas (verrou sans appel
  * serveur) ; manager sans assemblée listée ni code `HIERARCHIE_SUIVI` → verrou à la place de
  * « Aucune assemblée suivie ».
+ *
+ * <p>D-HL-25 (JP 07/12, lot OFF-5, contrat 07_12_2026/04 §8.1) : LOCAL D'ABORD — assemblées, statuts, fiches d'une
+ * assemblée et redevabilité se lisent sur le téléphone (`useOfflineResource`, tâche `care.pack`), puis se revalident ;
+ * le filtre par statut et la recherche (nom, identifiant — comme le serveur) se font sur la liste gardée. Les notes et
+ * statuts encore en file sont superposés (`care.local`, pastille « en attente »). Hors ligne : « Données du … » ; la
+ * relance reste en ligne seulement (RG-HL-47).
  */
 export default function CareIndexScreen() {
   const { t } = useLanguage();
   const [tab, setTab] = useState<Tab>('records');
 
-  const [units, setUnits] = useState<MemberCareUnit[]>([]);
+  const network = useNetworkStatus();
+  const unitsRes = useOfflineResource<MemberCareUnit[]>(CARE_UNITS, ({ timeout }) => listCareUnits({ timeout }), {
+    maxAgeMs: CARE_MAX_AGE.units,
+    revalidateOnFocus: false,
+  });
+  const statusesRes = useOfflineResource<MemberCareStatus[]>(
+    CARE_STATUSES,
+    ({ timeout }) => listStatuses({ timeout }),
+    { maxAgeMs: CARE_MAX_AGE.statuses, revalidateOnFocus: false },
+  );
+  const overviewRes = useOfflineResource<MemberCareOverviewRow[]>(
+    CARE_OVERVIEW,
+    ({ timeout }) => getOverview({ timeout }),
+    { maxAgeMs: CARE_MAX_AGE.overview, revalidateOnFocus: false },
+  );
+  const units = useMemo(() => unitsRes.data ?? [], [unitsRes.data]);
+  const statuses = useMemo(() => statusesRes.data ?? [], [statusesRes.data]);
+  const overview = useMemo(() => overviewRes.data ?? [], [overviewRes.data]);
+
   const [pickedUnitId, setUnitId] = useState<string | null>(null);
-  const [statuses, setStatuses] = useState<MemberCareStatus[]>([]);
-  const [records, setRecords] = useState<MemberRecord[]>([]);
-  const [overview, setOverview] = useState<MemberCareOverviewRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  // D-OFF-06 : assemblée dont le serveur a refusé les fiches (403 HIERARCHIE_SUIVI).
-  const [lockedUnitId, setLockedUnitId] = useState<string | null>(null);
 
-  // Faux tant que `/units` n'a pas répondu (pas de verrou d'avance sur une liste inconnue).
-  const [unitsLoaded, setUnitsLoaded] = useState(false);
+  // Faux tant que `/units` n'a jamais été lu (pas de verrou d'avance sur une liste inconnue).
+  const unitsLoaded = unitsRes.data !== null;
 
   const listedIds = useMemo(() => (unitsLoaded ? units.map((u) => u.id) : null), [unitsLoaded, units]);
   const caleb = useCalebAssemblyGate(listedIds);
@@ -84,81 +113,54 @@ export default function CareIndexScreen() {
   const unitListed = !!unit;
   const lockedSel = unit ? null : lockedLed.find((a) => a.id === unitId) ?? null;
 
-  const loadRecords = useCallback(async () => {
-    // Sans assemblée visible, rien à lister (GET /records sans unitId = toutes les assemblées
-    // lisibles, mais on reste sur une vue par assemblée, §6.3). D-OFF-06 : une assemblée
-    // verrouillée d'avance (hors `/units`) n'est pas lue.
-    if (!unitId || !unitListed) {
-      setRecords([]);
-      return;
-    }
-    try {
-      const data = await listRecords({
-        unitId,
-        statusId: statusFilter ?? undefined,
-        search: search.trim() || undefined,
-      });
-      setRecords(data);
-      setLockedUnitId((cur) => (cur === unitId ? null : cur));
-    } catch (e) {
-      if (!hierarchyAccessDenied(e)) throw e;
-      setRecords([]);
-      setLockedUnitId(unitId);
-    }
-  }, [unitId, unitListed, statusFilter, search]);
-
-  const loadAll = useCallback(async () => {
-    const [un, st, ov] = await Promise.allSettled([listCareUnits(), listStatuses(), getOverview()]);
-    if (un.status === 'fulfilled') {
-      const list = un.value;
-      setUnits(list);
-      setUnitsLoaded(true);
-      // Le choix est conservé ; la sélection effective (`unitId`, dérivée) retombe sur la première
-      // assemblée listée s'il n'est plus visible.
-    }
-    if (st.status === 'fulfilled') setStatuses(st.value);
-    if (ov.status === 'fulfilled') setOverview(ov.value);
-    await loadRecords();
-  }, [loadRecords]);
-
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      try {
-        await loadAll();
-      } finally {
-        setLoading(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Recharge la liste à chaque changement de filtre/recherche.
-  useEffect(() => {
-    loadRecords().catch(() => {});
-  }, [loadRecords]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadAll().catch(() => {});
-    }, [loadAll]),
+  // Sans assemblée visible, rien à lister (vue par assemblée, §6.3). D-OFF-06 : une assemblée verrouillée d'avance
+  // (hors `/units`) n'est pas lue. D-HL-25 : la liste COMPLÈTE de l'assemblée est gardée ; filtres appliqués ici.
+  const recordsRes = useOfflineResource<MemberRecord[]>(
+    unitId && unitListed ? careRecordsResource(unitId) : 'care.records.none',
+    ({ timeout }) => listRecords({ unitId: unitId ?? undefined }, { timeout }),
+    { enabled: !!unitId && unitListed, maxAgeMs: CARE_MAX_AGE.records, revalidateOnFocus: false },
   );
+  // D-OFF-06 : assemblée dont le serveur a refusé les fiches (403 HIERARCHIE_SUIVI) → verrou Caleb.
+  const recordsLocked = recordsRes.refused && !!hierarchyAccessDenied(recordsRes.error);
+
+  const local = careStore.use();
+  const localValue: CareLocal | null = local.ownerId ? local.value : null;
+  const records = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (recordsRes.data ?? [])
+      .map((r) => (localValue ? overlayRecord(r, careOverlay(localValue, r.userId), statuses) : r))
+      .filter((r) => !statusFilter || r.currentStatusId === statusFilter)
+      .filter(
+        (r) =>
+          !q || r.fullName.toLowerCase().includes(q) || (r.username != null && r.username.toLowerCase().includes(q)),
+      );
+  }, [recordsRes.data, localValue, statuses, statusFilter, search]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([unitsRes.refresh(), statusesRes.refresh(), overviewRes.refresh(), recordsRes.refresh()]);
+  }, [unitsRes, statusesRes, overviewRes, recordsRes]);
+
   // D-ESS-01 (JP 30/11) : année offerte Caleb activée depuis le verrou → assemblées et fiches relues
   // sans relancer l'app (le gate relit son droit de lui-même).
   useEntitlementsChanged(() => {
-    loadAll().catch(() => {});
+    refreshAll().catch(() => {});
   });
 
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([loadAll(), caleb.reload()]);
+      await Promise.all([refreshAll(), caleb.reload()]);
     } finally {
       setRefreshing(false);
     }
   };
 
   const onRemind = async (row: MemberCareOverviewRow) => {
+    // RG-HL-47 : la relance reste en ligne seulement (anti-spam côté serveur).
+    if (!network.online) {
+      notify(t('common.appName'), t('offline.onlineOnlyHint'));
+      return;
+    }
     const ok = await confirmDialog(
       t('care.remindTitle'),
       t('care.remindConfirm', { unit: row.unitName }),
@@ -172,12 +174,18 @@ export default function CareIndexScreen() {
     }
   };
 
+  const loading = unitsRes.loading;
+  const savedAtParams = !network.online ? offlineDateParams(unitsRes.savedAt) : null;
+
   return (
     <ScreenShell
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.moss} />}
     >
       <Text style={styles.title}>{t('care.title')}</Text>
       <Text style={styles.subtitle}>{t('care.subtitle')}</Text>
+      {!!savedAtParams && (
+        <Text style={styles.savedAt}>{t('offline.savedAt', { date: t('offline.dateAt', savedAtParams) })}</Text>
+      )}
 
       <View style={styles.tabRow}>
         <Pressable
@@ -200,6 +208,12 @@ export default function CareIndexScreen() {
         <View style={{ marginTop: 50, alignItems: 'center' }}>
           <ActivityIndicator color={colors.moss} />
         </View>
+      ) : tab === 'records' && !unitsLoaded ? (
+        // RG-HL-40 : rien encore sur ce téléphone (jamais synchronisé) — on le dit, au lieu de « Aucune assemblée ».
+        <Card style={styles.emptyCard}>
+          <Ionicons name="cloud-offline-outline" size={26} color={colors.ink3} />
+          <Text style={styles.emptyText}>{t('offline.care.listNotOnPhone')}</Text>
+        </Card>
       ) : tab === 'records' ? (
         <RecordsView
           units={units}
@@ -211,14 +225,22 @@ export default function CareIndexScreen() {
           setStatusFilter={setStatusFilter}
           search={search}
           setSearch={setSearch}
-          locked={(!!unitId && lockedUnitId === unitId) || lockedSel != null}
+          locked={(!!unitId && recordsLocked) || lockedSel != null}
+          recordsLoading={recordsRes.loading}
+          local={localValue}
           lockedLed={lockedLed}
           lockedSel={lockedSel}
           showChainLock={caleb.showChainLock}
           t={t}
         />
       ) : (
-        <AccountabilityView overview={overview} onRemind={onRemind} t={t} lastUpdated={lastUpdated} />
+        <AccountabilityView
+          overview={overview}
+          onRemind={onRemind}
+          online={network.online}
+          t={t}
+          lastUpdated={lastUpdated}
+        />
       )}
     </ScreenShell>
   );
@@ -235,6 +257,8 @@ function RecordsView({
   search,
   setSearch,
   locked,
+  recordsLoading,
+  local,
   lockedLed,
   lockedSel,
   showChainLock,
@@ -250,6 +274,10 @@ function RecordsView({
   search: string;
   setSearch: (v: string) => void;
   locked: boolean;
+  /** Aucune fiche gardée et lecture en cours (RG-HL-40 : seul cas d'indicateur). */
+  recordsLoading: boolean;
+  /** D-HL-25 : notes et statuts encore sur le téléphone (pastilles). */
+  local: CareLocal | null;
   /** D-OFF-06 : assemblées dirigées hors de `/units` (cadenas) et celle qui est choisie. */
   lockedLed: LockedAssembly[];
   lockedSel: LockedAssembly | null;
@@ -354,17 +382,23 @@ function RecordsView({
           ))}
       </View>
 
-      {records.length === 0 ? (
+      {recordsLoading ? (
+        <View style={{ marginTop: 30, alignItems: 'center' }}>
+          <ActivityIndicator color={colors.moss} />
+        </View>
+      ) : records.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Ionicons name="people-outline" size={26} color={colors.ink3} />
           <Text style={styles.emptyText}>{t('care.emptyRecords')}</Text>
         </Card>
       ) : (
         <Card style={{ marginTop: 14, paddingVertical: 0 }}>
-          {records.map((r, i) => (
+          {records.map((r, i) => {
+            const overlay = local ? careOverlay(local, r.userId) : null;
+            return (
             <Pressable
               key={r.userId}
-              onPress={() => router.push(`/(tabs)/care/record/${r.userId}` as Href)}
+              onPress={() => router.push(`/(tabs)/care/record/${r.userId}?unitId=${r.unitId}` as Href)}
               style={[styles.recRow, i < records.length - 1 && styles.recRowBorder]}
             >
               <StatusDot color={r.currentStatusColor} />
@@ -378,10 +412,16 @@ function RecordsView({
                     ? ` · ${t('care.lastAttendanceShort', { date: fmtIsoDay(r.lastAttendanceDate, t) })}`
                     : ''}
                 </Text>
+                {overlay?.rejected ? (
+                  <Text style={styles.recRejected} numberOfLines={1}>{t('offline.care.notSentShort')}</Text>
+                ) : overlay?.pending ? (
+                  <Text style={styles.recPending} numberOfLines={1}>{t('offline.care.pending')}</Text>
+                ) : null}
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
             </Pressable>
-          ))}
+            );
+          })}
         </Card>
       )}
     </>
@@ -391,11 +431,14 @@ function RecordsView({
 function AccountabilityView({
   overview,
   onRemind,
+  online,
   t,
   lastUpdated,
 }: {
   overview: MemberCareOverviewRow[];
   onRemind: (row: MemberCareOverviewRow) => void;
+  /** RG-HL-47 : relance grisée hors ligne. */
+  online: boolean;
   t: (k: string, o?: any) => string;
   lastUpdated: (iso: string | null, t: (k: string) => string) => string;
 }) {
@@ -429,8 +472,14 @@ function AccountabilityView({
               <Text style={[styles.badgeText, { color: badge.color }]}>{badge.label}</Text>
             </View>
             {row.late && (
-              <Pressable style={styles.remindBtn} onPress={() => onRemind(row)} hitSlop={8}>
-                <Ionicons name="notifications-outline" size={16} color={colors.moss} />
+              <Pressable
+                style={[styles.remindBtn, !online && styles.remindBtnOff]}
+                onPress={() => onRemind(row)}
+                hitSlop={8}
+                accessibilityState={{ disabled: !online }}
+                accessibilityLabel={online ? t('care.remindTitle') : t('offline.onlineOnly')}
+              >
+                <Ionicons name="notifications-outline" size={16} color={online ? colors.moss : colors.ink3} />
               </Pressable>
             )}
           </Card>
@@ -443,6 +492,10 @@ function AccountabilityView({
 const styles = StyleSheet.create({
   title: { fontFamily: fonts.serif, fontSize: 28, color: colors.ink, letterSpacing: -0.4 },
   subtitle: { fontFamily: fonts.sans, fontSize: 13, color: colors.ink3, marginTop: 4, lineHeight: 19 },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
+  recPending: { fontFamily: fonts.sans, fontSize: 11, color: colors.ink3, marginTop: 2 },
+  recRejected: { fontFamily: fonts.sans, fontSize: 11, color: colors.clay, marginTop: 2 },
+  remindBtnOff: { opacity: 0.5 },
   tabRow: {
     flexDirection: 'row',
     marginTop: 18,

@@ -11,7 +11,6 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import NetInfo from '@react-native-community/netinfo';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
@@ -27,21 +26,9 @@ import { colors, fonts, radii } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useEventCatalog } from '@/hooks/useEventCatalog';
-import {
-  createEvent,
-  type EventCreateRequest,
-  type ScopeNode,
-} from '@/services/eventsApi';
-import {
-  classifySendFailure,
-  enqueueEvent,
-  flushEventQueue,
-  isOnline,
-  newEventClientId,
-  useEventQueue,
-  type QueuedEvent,
-} from '@/services/eventQueue';
-import { eventFailureMessage, toSendFailure } from '@/utils/eventErrors';
+import { type EventCreateRequest, type ScopeNode } from '@/services/eventsApi';
+import { newEventClientId } from '@/services/eventQueue';
+import { queueEventCreate, useEventsLocal } from '@/services/offline/eventsLocal';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { toLocalDate } from '@/utils/format';
 import { counterDraft, filledCounters, filledPreacher, guestsExceedParticipants } from '@/utils/events';
@@ -67,40 +54,19 @@ import { goBack } from '@/utils/navigation';
  *   <li>RG-ACT-02 / RG-EVT-02 : rattachement automatique au nœud par défaut, annoncé par un
  *       bandeau. Un seul nœud possible (cas du membre) : pas de sélecteur, rattachement
  *       silencieux. Plusieurs : le défaut est présélectionné, un sélecteur permet de changer ;</li>
- *   <li>RG-ACT-08 : sans réseau, ou si le serveur est momentanément injoignable, la déclaration
- *       part dans la file hors-ligne (`services/eventQueue`) et l'écran confirme quand même.
- *       Seul un refus DÉFINITIF (règle métier, hors périmètre…) reste sur le formulaire, avec sa
- *       raison, pour être corrigé.</li>
+ *   <li>RG-ACT-08, puis D-HL-16 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5.4) : une SEULE voie —
+ *       la déclaration est enregistrée sur le téléphone (`events.local`) puis mise en file ; elle part
+ *       dans la seconde s'il y a du réseau, plus tard sinon. Plus d'envoi direct (ni délai de 8 s, ni
+ *       `NetInfo.fetch`) : l'écran rend la main aussitôt. Un refus du serveur s'affiche ensuite dans
+ *       « Mes actions » et « Synchronisation », avec « Renvoyer » / « Retirer » (D-HL-18).</li>
  * </ul>
  */
-
-/**
- * Au-delà, l'envoi direct est abandonné au profit de la file : sur un réseau de terrain qui
- * agonise, attendre les 15 s du client par défaut ferait mentir les « moins de 20 secondes » de
- * la spec. Sans risque de doublon : le rejeu du même `clientId` est idempotent (RG-EVT-07).
- */
-const DIRECT_SEND_TIMEOUT_MS = 8000;
 
 const LABEL_MAX = 120;
 const PLACE_MAX = 200;
 const NOTE_MAX = 280;
 
 const scopeKey = (node: Pick<ScopeNode, 'level' | 'id'>) => `${node.level}:${node.id}`;
-
-/**
- * Pourquoi une déclaration a été gardée sur le téléphone — la confirmation le dit sans mentir :
- * « pas de réseau » n'est vrai que hors ligne. `slow` : en ligne mais sans réponse à temps (le
- * serveur l'a peut-être déjà enregistrée, le rejeu idempotent le verra) ; `session` : 401, il faudra
- * se reconnecter ; `deferred` : tout autre refus passager (503, module suspendu…).
- */
-type QueueReason = 'offline' | 'slow' | 'session' | 'deferred';
-
-const QUEUED_HINT: Record<QueueReason, string> = {
-  offline: 'events.declare.successQueued',
-  slow: 'events.declare.successQueuedSlow',
-  session: 'events.declare.successQueuedSession',
-  deferred: 'events.declare.successQueuedDeferred',
-};
 
 /**
  * « Mes actions » depuis la saisie. D-EVT-14 (JP 14/10) : pour le simple membre, c'est son onglet
@@ -121,7 +87,7 @@ export default function DeclareEventScreen() {
   const userId = me?.id ?? null;
   // RG-06 : sans l'abonnement EVENTS, aucune route du module n'est appelée.
   const catalog = useEventCatalog(hasEvents ? userId : null);
-  const queue = useEventQueue(userId);
+  const local = useEventsLocal(userId);
 
   // RG-EVT-07 : un `clientId` par saisie, gardé à travers les réessais du même formulaire.
   const [clientId, setClientId] = useState(newEventClientId);
@@ -136,8 +102,8 @@ export default function DeclareEventScreen() {
   /** Nœud choisi EXPLICITEMENT dans le sélecteur ; null = le nœud par défaut. */
   const [pickedScope, setPickedScope] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  /** Écran de confirmation : `queued` null = enregistrée par le serveur. */
-  const [done, setDone] = useState<{ queued: QueueReason | null; scopeName: string } | null>(null);
+  /** Écran de confirmation (D-HL-16 : la déclaration est gardée sur le téléphone, envoi dès qu'il y a du réseau). */
+  const [done, setDone] = useState<{ scopeName: string } | null>(null);
 
   const scopes = catalog.scopes;
   const selectedType = catalog.types.find((ty) => ty.id === typeId) ?? null;
@@ -204,45 +170,21 @@ export default function DeclareEventScreen() {
   const onSubmit = async () => {
     const request = buildRequest();
     if (!request || !userId || !selectedType || !target || saving) return;
-    const item: QueuedEvent = {
-      request,
-      queuedAt: new Date().toISOString(),
-      typeName: selectedType.name,
-      typeNameEn: selectedType.nameEn,
-      scopeName: target.name,
-      evangelism: selectedType.evangelism,
-    };
     const scopeName = target.name;
     setSaving(true);
     try {
-      // Hors ligne : directement en file, sans attendre un délai d'expiration.
-      const online = await NetInfo.fetch().then(isOnline, () => true);
-      if (!online) {
-        await enqueueEvent(userId, item);
-        setDone({ queued: 'offline', scopeName });
-        return;
-      }
-      try {
-        await createEvent(request, { timeout: DIRECT_SEND_TIMEOUT_MS });
-        setDone({ queued: null, scopeName });
-        // Le réseau répond : c'est le moment d'envoyer ce qui attendait encore.
-        if (queue.pending.length > 0) void flushEventQueue();
-      } catch (e) {
-        const failure = toSendFailure(e);
-        if (classifySendFailure(failure) === 'retry') {
-          // En ligne : aucun retour du réseau ne viendra la rattraper — c'est le nouvel essai
-          // différé de `EventQueueSync` qui s'en charge.
-          await enqueueEvent(userId, item, failure);
-          const reason: QueueReason =
-            failure.status === null ? 'slow' : failure.status === 401 ? 'session' : 'deferred';
-          setDone({ queued: reason, scopeName });
-        } else {
-          notify(t('common.appName'), eventFailureMessage(failure, t, t('errors.saveFailed')));
-        }
-      }
+      // D-HL-16 : magasin local puis file ; l'écran n'attend jamais le serveur.
+      const kept = await queueEventCreate({
+        request,
+        typeName: selectedType.name,
+        typeNameEn: selectedType.nameEn,
+        scopeName,
+        evangelism: selectedType.evangelism,
+      });
+      if (kept) setDone({ scopeName });
+      // Compte en cours de changement : on le dit, la saisie reste à l'écran pour être renvoyée.
+      else notify(t('common.appName'), t('errors.saveFailed'));
     } catch {
-      // La mise en file elle-même a échoué (compte en cours de changement) : on le dit, la
-      // saisie reste à l'écran pour être renvoyée.
       notify(t('common.appName'), t('errors.saveFailed'));
     } finally {
       setSaving(false);
@@ -251,13 +193,16 @@ export default function DeclareEventScreen() {
 
   if (done) {
     return (
-      <SuccessScreen
-        queued={done.queued}
-        scopeName={done.scopeName}
-        onAnother={resetForm}
-      />
+      <SuccessScreen onAnother={resetForm} />
     );
   }
+
+  // Créations gardées sur le téléphone (en attente ou refusées) et gestes refusés.
+  const localCount = (() => {
+    const creates = Object.values(local.creates);
+    const rejected = creates.filter((c) => c.rejected).length + Object.values(local.ops).filter((o) => o.rejected).length;
+    return { total: creates.length + Object.values(local.ops).filter((o) => o.rejected).length, rejected };
+  })();
 
   const header = (
     <View style={styles.headerRow}>
@@ -267,9 +212,9 @@ export default function DeclareEventScreen() {
           <Text style={styles.mineLinkText}>{t('events.mine.title')}</Text>
           {/* En attente + refusées : un refus survenu en arrière-plan se signale ici, sur le
               chemin naturel de la personne, avant même qu'elle n'ouvre « Mes actions ». */}
-          {queue.pending.length + queue.rejected.length > 0 && (
-            <Text style={[styles.mineBadge, queue.rejected.length > 0 && styles.mineBadgeAlert]}>
-              {queue.pending.length + queue.rejected.length}
+          {localCount.total > 0 && (
+            <Text style={[styles.mineBadge, localCount.rejected > 0 && styles.mineBadgeAlert]}>
+              {localCount.total}
             </Text>
           )}
         </Pressable>
@@ -477,32 +422,21 @@ function EmptyState({
 }
 
 /**
- * Confirmation brève (spec §4.2 : « Action enregistrée 🙏 »). Une déclaration mise en file le
- * dit — elle est gardée sur le téléphone et partira d'elle-même —, sans rien demander de plus.
+ * Confirmation brève (spec §4.2 : « Action enregistrée 🙏 »). D-HL-16 (JP 07/12) : elle dit que la
+ * déclaration est gardée sur le téléphone et partira d'elle-même (`offline.events.saved`) ; « Déclarer
+ * une autre action » ouvre un formulaire neuf (nouveau `clientId`).
  */
-function SuccessScreen({
-  queued,
-  scopeName,
-  onAnother,
-}: {
-  queued: QueueReason | null;
-  scopeName: string;
-  onAnother: () => void;
-}) {
+function SuccessScreen({ onAnother }: { onAnother: () => void }) {
   const { t } = useLanguage();
   const { isLeader } = useAuth();
   return (
     <ScreenShell withTabBar={false} paddingTop={40}>
       <View style={{ alignItems: 'center' }}>
-        <View style={[styles.checkBubble, queued && styles.checkBubbleQueued]}>
-          <Ionicons name={queued ? 'cloud-upload-outline' : 'checkmark'} size={36} color={colors.white} />
+        <View style={styles.checkBubble}>
+          <Ionicons name="checkmark" size={36} color={colors.white} />
         </View>
         <Text style={styles.successTitle}>{t('events.declare.successTitle')}</Text>
-        <Text style={styles.successHint}>
-          {queued
-            ? t(QUEUED_HINT[queued])
-            : t('events.declare.successFor', { name: scopeName })}
-        </Text>
+        <Text style={styles.successHint}>{t('offline.events.saved')}</Text>
       </View>
 
       <Button
@@ -638,7 +572,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkBubbleQueued: { backgroundColor: colors.earthDeep },
   successTitle: {
     fontFamily: fonts.serif,
     fontSize: 26,

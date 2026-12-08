@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 
 // Mirrors com.excellence.back.goals.* DTOs.
@@ -124,6 +125,12 @@ export interface AddProgressRequest {
   count?: number;
   progressDate?: string;
   note?: string;
+  /**
+   * D-HL-23 (JP 07/12, lot OFF-4) — identifiant de l'avancement saisi sur le téléphone (UUID v4) : un rejeu du même
+   * `clientId` par le même auteur renvoie 200 avec l'avancement existant (aucun doublon). Envoyé seulement par la file
+   * hors ligne (`services/offline/goals.ts`) ; le web ne l'envoie pas (201 inchangé).
+   */
+  clientId?: string;
 }
 
 // Mirrors com.excellence.back.goals.progress.dto.UpdateProgressRequest
@@ -136,8 +143,11 @@ export interface UpdateProgressRequest {
 
 // --- Goal actif ---------------------------------------------------------------
 
-export async function getActiveGoal(): Promise<ActiveGoal> {
-  const { data } = await apiClient.get<ActiveGoal>('/api/church/goals/active');
+// D-HL-23 / RG-HL-45 (JP 07/12, lot OFF-4) — `config` facultatif sur les appels des objectifs PERSONNELS : délai
+// court des lectures (`useOfflineResource`) et jeton ÉPINGLÉ des envois de la file et de la tâche `goals.mine`.
+
+export async function getActiveGoal(config?: AxiosRequestConfig): Promise<ActiveGoal> {
+  const { data } = await apiClient.get<ActiveGoal>('/api/church/goals/active', config);
   return data;
 }
 
@@ -156,10 +166,12 @@ export async function listProgress(
 export async function addProgress(
   pledgeId: string,
   payload: AddProgressRequest,
+  config?: AxiosRequestConfig,
 ): Promise<ProgressResponse> {
   const { data } = await apiClient.post<ProgressResponse>(
     `/api/church/goals/pledges/${pledgeId}/progress`,
     payload,
+    config,
   );
   return data;
 }
@@ -167,16 +179,18 @@ export async function addProgress(
 export async function updateProgress(
   id: string,
   payload: UpdateProgressRequest,
+  config?: AxiosRequestConfig,
 ): Promise<ProgressResponse> {
   const { data } = await apiClient.patch<ProgressResponse>(
     `/api/church/goals/progress/${id}`,
     payload,
+    config,
   );
   return data;
 }
 
-export async function deleteProgress(id: string): Promise<void> {
-  await apiClient.delete(`/api/church/goals/progress/${id}`);
+export async function deleteProgress(id: string, config?: AxiosRequestConfig): Promise<void> {
+  await apiClient.delete(`/api/church/goals/progress/${id}`, config);
 }
 
 // --- Agrégats de niveau (lecture seule) --------------------------------------
@@ -204,9 +218,11 @@ export async function getAggregate(
   level: AggregateLevelPath,
   entityId: string,
   year?: number,
+  config?: AxiosRequestConfig,
 ): Promise<AggregateLine[]> {
   const { data } = await apiClient.get<AggregateLine[]>(
     `/api/church/goals/${level}/${entityId}/aggregate${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -219,9 +235,11 @@ export async function getAggregate(
  * SOUS-COORDINATEURS (`GoalQueryServiceImpl.requireSubCoordinatorLeader` : DIRIGEANT_UNITE,
  * DIRIGEANT, DIRIGEANT_SENIOR, superAdmin exclu) — au-delà, 403.
  */
-export async function getMyPerimeterAggregate(year?: number): Promise<AggregateLine[]> {
+export async function getMyPerimeterAggregate(year?: number, config?: AxiosRequestConfig): Promise<AggregateLine[]> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
   const { data } = await apiClient.get<AggregateLine[]>(
     `/api/church/goals/me/aggregate${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -243,9 +261,14 @@ export interface MemberGoalsResponse {
   memberPledges: PledgeResponse[];
 }
 
-export async function fetchMemberGoals(memberId: string, year?: number): Promise<MemberGoalsResponse> {
+export async function fetchMemberGoals(
+  memberId: string,
+  year?: number,
+  config?: AxiosRequestConfig,
+): Promise<MemberGoalsResponse> {
   const { data } = await apiClient.get<MemberGoalsResponse>(
     `/api/church/goals/member/${memberId}/goals${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -304,9 +327,10 @@ export interface MembersAggregateResponse {
 }
 
 /** Mes engagements personnels de MEMBRE — seul chemin de LECTURE de mes engagements. */
-export async function fetchMyMemberPledges(year?: number): Promise<PledgeResponse[]> {
+export async function fetchMyMemberPledges(year?: number, config?: AxiosRequestConfig): Promise<PledgeResponse[]> {
   const { data } = await apiClient.get<PledgeResponse[]>(
     `/api/church/goals/member/me/pledges${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -316,10 +340,14 @@ export async function fetchMyMemberPledges(year?: number): Promise<PledgeRespons
  * Erreurs 422 : NO_ASSEMBLY_ATTACHMENT, PLEDGE_LOCKED, DEADLINE_PASSED, YEAR_NOT_OPEN,
  * CATEGORY_GOAL_MISMATCH.
  */
-export async function saveMemberPledge(payload: CreatePledgeRequest): Promise<PledgeResponse> {
+export async function saveMemberPledge(
+  payload: CreatePledgeRequest,
+  config?: AxiosRequestConfig,
+): Promise<PledgeResponse> {
   const { data } = await apiClient.post<PledgeResponse>(
     '/api/church/goals/member/me/pledges',
     payload,
+    config,
   );
   return data;
 }
@@ -329,9 +357,11 @@ export async function saveMemberPledge(payload: CreatePledgeRequest): Promise<Pl
  * ensuite, il faut passer par le secrétariat (`unlockMember`).
  * Erreurs 422 : NO_PLEDGE_TO_SUBMIT, ALREADY_SUBMITTED, DEADLINE_PASSED, NO_ASSEMBLY_ATTACHMENT.
  */
-export async function submitMyMemberPledges(year?: number): Promise<SubmitResponse> {
+export async function submitMyMemberPledges(year?: number, config?: AxiosRequestConfig): Promise<SubmitResponse> {
   const { data } = await apiClient.post<SubmitResponse>(
     `/api/church/goals/member/me/submit${yq(year)}`,
+    undefined,
+    config,
   );
   return data;
 }
@@ -343,9 +373,11 @@ export async function submitMyMemberPledges(year?: number): Promise<SubmitRespon
 export async function fetchMembersAggregate(
   unitId: string,
   year?: number,
+  config?: AxiosRequestConfig,
 ): Promise<MembersAggregateResponse> {
   const { data } = await apiClient.get<MembersAggregateResponse>(
     `/api/church/goals/units/${unitId}/members-aggregate${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -541,9 +573,10 @@ export interface ZoneUnitStatus {
 }
 
 /** Avancements de MES objectifs personnels (seul chemin depuis le 16/08). */
-export async function getMyMemberProgress(year?: number): Promise<MyProgressResponse[]> {
+export async function getMyMemberProgress(year?: number, config?: AxiosRequestConfig): Promise<MyProgressResponse[]> {
   const { data } = await apiClient.get<MyProgressResponse[]>(
     `/api/church/goals/member/me/progress${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -554,8 +587,8 @@ export async function getMyMemberProgress(year?: number): Promise<MyProgressResp
 // que je ne dirige pas » réapparaît.
 
 /** Lot 3.5 — assemblées du SOUS-ARBRE du dirigeant (indépendant du niveau de ses nœuds de périmètre). */
-export async function getMyUnits(year?: number): Promise<ZoneUnitStatus[]> {
-  const { data } = await apiClient.get<ZoneUnitStatus[]>(`/api/church/goals/me/units${yq(year)}`);
+export async function getMyUnits(year?: number, config?: AxiosRequestConfig): Promise<ZoneUnitStatus[]> {
+  const { data } = await apiClient.get<ZoneUnitStatus[]>(`/api/church/goals/me/units${yq(year)}`, config);
   return data;
 }
 
@@ -580,9 +613,10 @@ export interface UnitPledgeDetail {
   leaderName: string | null;
 }
 
-export async function getUnitDetail(unitId: string, year?: number): Promise<UnitPledgeDetail[]> {
+export async function getUnitDetail(unitId: string, year?: number, config?: AxiosRequestConfig): Promise<UnitPledgeDetail[]> {
   const { data } = await apiClient.get<UnitPledgeDetail[]>(
     `/api/church/goals/units/${unitId}/detail${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -627,8 +661,8 @@ export interface GlobalSummary {
   totals: GlobalSummaryLine[];
   continents: ContinentSummary[];
 }
-export async function getGlobalSummary(year?: number): Promise<GlobalSummary> {
-  const { data } = await apiClient.get<GlobalSummary>(`/api/church/goals/global/summary${yq(year)}`);
+export async function getGlobalSummary(year?: number, config?: AxiosRequestConfig): Promise<GlobalSummary> {
+  const { data } = await apiClient.get<GlobalSummary>(`/api/church/goals/global/summary${yq(year)}`, config);
   return data;
 }
 
@@ -650,9 +684,13 @@ export interface NationStatus {
   /** Échéance passée ET au moins un membre non soumis. */
   late: boolean;
 }
-export async function getNations(year?: number): Promise<{ deadlinePast: boolean; nations: NationStatus[] }> {
+export async function getNations(
+  year?: number,
+  config?: AxiosRequestConfig,
+): Promise<{ deadlinePast: boolean; nations: NationStatus[] }> {
   const { data } = await apiClient.get<{ deadlinePast: boolean; nations: NationStatus[] }>(
     `/api/church/goals/global/nations${yq(year)}`,
+    config,
   );
   return data;
 }
@@ -677,9 +715,14 @@ export interface NationRegionsSummary {
   regions: RegionSummary[];
   totals: GlobalSummaryLine[];
 }
-export async function getRegionsSummary(nationId: string, year?: number): Promise<NationRegionsSummary> {
+export async function getRegionsSummary(
+  nationId: string,
+  year?: number,
+  config?: AxiosRequestConfig,
+): Promise<NationRegionsSummary> {
   const { data } = await apiClient.get<NationRegionsSummary>(
     `/api/church/goals/nations/${nationId}/regions-summary${yq(year)}`,
+    config,
   );
   return data;
 }

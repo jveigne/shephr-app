@@ -1,6 +1,5 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
-import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenShell from '@/components/ScreenShell';
@@ -12,6 +11,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useEventCatalog } from '@/hooks/useEventCatalog';
 import { goBack } from '@/utils/navigation';
+import { notify } from '@/utils/dialogs';
 
 /**
  * Plan 14/10 (§6.3, lot E7) — PROGRAMMER UN ÉVÈNEMENT (`PLANNED`).
@@ -23,8 +23,11 @@ import { goBack } from '@/utils/navigation';
  * propose que les nœuds `canPlan` — un seul pour le membre, donc pas de sélecteur, seulement le
  * bandeau de rattachement (`EventForm`).
  *
- * <p>Enregistré, l'évènement s'ouvre en détail : c'est là qu'on le modifiera, le marquera comme
- * réalisé une fois sa date passée (RG-EVT-05) ou l'annulera.
+ * <p>D-HL-16 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5.4) : la programmation est enregistrée sur le
+ * téléphone puis mise en file — retour à l'écran précédent avec `offline.events.saved`. Elle apparaît « en
+ * attente d'envoi » dans « Mes actions » ; une fois acceptée par le serveur, elle s'ouvre en détail depuis
+ * l'agenda (modifier, marquer réalisé une fois sa date passée — RG-EVT-05 —, annuler). Avant, aucun geste
+ * (D-HL-19).
  */
 export default function PlanEventScreen() {
   const insets = useSafeAreaInsets();
@@ -72,7 +75,10 @@ export default function PlanEventScreen() {
               mode="plan"
               types={catalog.types}
               scopes={scopes}
-              onSaved={(saved) => router.replace(`/events/${saved.id}`)}
+              onSaved={() => {
+                notify(t('common.appName'), t('offline.events.saved'));
+                goBack();
+              }}
             />
           ))}
       </ScreenShell>

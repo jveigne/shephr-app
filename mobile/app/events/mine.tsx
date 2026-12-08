@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
@@ -9,12 +9,17 @@ import Button from '@/components/Button';
 import ErrorBanner from '@/components/ErrorBanner';
 import EventCounters from '@/components/EventCounters';
 import EventQueueBlocks from '@/components/EventQueueBlocks';
-import { EventRow } from '@/components/EventRow';
+import { EventRow, EventSavedAt } from '@/components/EventRow';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getMyEvents, type EventResponse, type MyEventsResponse } from '@/services/eventsApi';
-import { flushEventQueue, useEventQueue } from '@/services/eventQueue';
+import { getMyEvents, type EventResponse, type MyEventsResponse, type Page } from '@/services/eventsApi';
+import { useNetworkStatus } from '@/services/offline/network';
+import { runSync } from '@/services/offline/orchestrator';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { pendingOpByEvent, useEventsLocal, useEventsSyncTick } from '@/services/offline/eventsLocal';
+import { LIST_MAX_AGE_MS, mineResource } from '@/services/offline/eventsCache';
+import { eventActionMessage } from '@/utils/eventErrors';
 import { monthLocal } from '@/utils/events';
 import { goBack } from '@/utils/navigation';
 
@@ -23,10 +28,14 @@ import { goBack } from '@/utils/navigation';
  * SECRETARIAT ou superAdmin, ouvert depuis la saisie (`app/events/declare` : lien d'en-tête et
  * écran de confirmation). En tête, les compteurs du mois et de l'année — mes évènements COMPTÉS
  * (D-EVT-03 : réalisés, d'un type évangélique ; « à vérifier » n'y change rien, RG-ACT-07). Puis
- * la file hors-ligne (`EventQueueBlocks`) et mes évènements enregistrés, récents en haut, page par
- * page. L'écran se recharge de lui-même quand la file vient d'envoyer quelque chose. Ce sont MES
- * évènements (déclarés ou programmés) ; ceux du périmètre se lisent dans l'agenda de l'onglet
- * « Évènements », ouvert d'ici.
+ * ce qui est gardé sur le téléphone (`EventQueueBlocks`) et mes évènements enregistrés, récents en
+ * haut, page par page. Ce sont MES évènements (déclarés ou programmés) ; ceux du périmètre se lisent
+ * dans l'agenda de l'onglet « Évènements », ouvert d'ici.
+ *
+ * <p>D-HL-15 / RG-HL-40 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5.4) : la 1re page vient du téléphone
+ * (`events.mine.{mois}`, aussi rafraîchie par la tâche `events.pack`) puis est revalidée ; « Voir plus » reste en
+ * ligne. L'écran se recharge à chaque envoi accepté (`useEventsSyncTick`) ; tirer pour rafraîchir relance aussi les
+ * envois (`runSync('retry')`).
  *
  * <p>D-EVT-14 (JP 14/10) : le simple membre n'arrive jamais ici — sa vue « Mes actions » est son
  * onglet « Évènements » (`EventMemberView`), où la saisie le ramène (`router.dismissTo`).
@@ -35,76 +44,69 @@ export default function MyEventsScreen() {
   const { t } = useLanguage();
   const { me, hasEvents } = useAuth();
   const userId = me?.id ?? null;
+  const network = useNetworkStatus();
   // RG-06 : sans l'abonnement EVENTS, `GET /me` n'est jamais appelé.
   const active = hasEvents && !!userId;
-  const queue = useEventQueue(userId);
+  const month = monthLocal();
 
-  const [data, setData] = useState<MyEventsResponse | null>(null);
-  const [events, setEvents] = useState<EventResponse[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const fetchMine = useCallback(
+    ({ timeout }: { timeout: number }) => getMyEvents(month, 0, 20, { timeout }),
+    [month],
+  );
+  const mine = useOfflineResource<MyEventsResponse>(mineResource(month), fetchMine, {
+    enabled: active,
+    maxAgeMs: LIST_MAX_AGE_MS,
+  });
+  const data = mine.data;
+  const local = useEventsLocal(userId);
+  const pendingOps = useMemo(() => pendingOpByEvent(local), [local]);
+
+  // Un envoi de la file vient d'être accepté : la liste serveur le contient désormais.
+  const tick = useEventsSyncTick();
+  const seenTick = useRef(tick);
+  const { refresh } = mine;
+  useEffect(() => {
+    if (tick === seenTick.current) return;
+    seenTick.current = tick;
+    void refresh();
+  }, [tick, refresh]);
+
+  // Pages suivantes : EN LIGNE, rattachées à la 1re page qu'elles prolongent.
+  const stamp = mine.savedAt ?? '';
+  const [more, setMore] = useState<{ stamp: string; page: Page<EventResponse>; events: EventResponse[] } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!active) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const res = await getMyEvents(monthLocal());
-      setData(res);
-      setEvents(res.events.content);
-      setLoadError(null);
-      setMoreError(false);
-    } catch (e: any) {
-      setLoadError(
-        e?.response
-          ? e.response.data?.message ?? t('events.mine.loadFailed')
-          : t('events.mine.offline'),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [active, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
-
-  // Un envoi de la file vient de réussir : la liste serveur le contient désormais.
-  const seenSynced = useRef(queue.syncedCount);
-  useEffect(() => {
-    if (queue.syncedCount === seenSynced.current) return;
-    seenSynced.current = queue.syncedCount;
-    void load();
-  }, [queue.syncedCount, load]);
+  const [refreshing, setRefreshing] = useState(false);
+  const extra = more && more.stamp === stamp ? more : null;
+  const page = extra?.page ?? data?.events ?? null;
+  const events = useMemo(() => {
+    const base = data?.events.content ?? [];
+    if (!extra) return base;
+    const seen = new Set(base.map((e) => e.id));
+    return [...base, ...extra.events.filter((e) => !seen.has(e.id))];
+  }, [data, extra]);
 
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      // Tirer pour rafraîchir relance aussi la file : c'est le geste naturel « réessayer ».
-      void flushEventQueue();
-      await load();
+      // Tirer pour rafraîchir relance aussi les envois : c'est le geste naturel « réessayer ».
+      void runSync('retry');
+      await mine.refresh();
     } finally {
       setRefreshing(false);
     }
   };
 
   const loadMore = async () => {
-    if (!data || data.events.last || loadingMore) return;
+    if (!data || !page || page.last || loadingMore) return;
     setLoadingMore(true);
     try {
-      const res = await getMyEvents(data.month, data.events.number + 1);
-      setData(res);
-      // Dédoublonnage par id : une déclaration arrivée entre deux pages décale le découpage.
-      setEvents((prev) => {
-        const seen = new Set(prev.map((e) => e.id));
-        return [...prev, ...res.events.content.filter((e) => !seen.has(e.id))];
-      });
+      const res = await getMyEvents(data.month, page.number + 1);
+      setMore((prev) => ({
+        stamp,
+        page: res.events,
+        events: [...(prev && prev.stamp === stamp ? prev.events : []), ...res.events.content],
+      }));
       setMoreError(false);
     } catch {
       setMoreError(true);
@@ -115,9 +117,10 @@ export default function MyEventsScreen() {
 
   // Déjà enregistrées côté serveur (rejeu idempotent à venir) : affichées une seule fois.
   const savedClientIds = new Set(events.map((e) => e.clientId));
-  const pendingCount = queue.pending.filter((p) => !savedClientIds.has(p.request.clientId)).length;
-
-  const nothingYet = !loading && !loadError && events.length === 0 && pendingCount === 0;
+  const pendingCount = Object.values(local.creates).filter((c) => !savedClientIds.has(c.clientId)).length;
+  const loadError = !data && mine.error ? eventActionMessage(mine.error, t) : null;
+  const loading = mine.loading;
+  const nothingYet = !loading && !!data && events.length === 0 && pendingCount === 0;
 
   return (
     <ScreenShell
@@ -172,15 +175,22 @@ export default function MyEventsScreen() {
             iconLeft={<Ionicons name="calendar-outline" size={17} color={colors.mossDeep} />}
           />
 
-          {!!loadError && <ErrorBanner message={loadError} onRetry={load} />}
+          {!!loadError && <ErrorBanner message={loadError} onRetry={() => void mine.refresh()} />}
+          <EventSavedAt savedAt={mine.savedAt} />
 
-          <EventQueueBlocks queue={queue} savedClientIds={savedClientIds} />
+          <EventQueueBlocks savedClientIds={savedClientIds} />
 
           {/* Mes évènements enregistrés */}
           {loading ? (
             <View style={styles.loadingBox}>
               <ActivityIndicator color={colors.moss} />
             </View>
+          ) : !data && !loadError ? (
+            // Hors ligne, jamais chargé sur ce téléphone : ce qui est gardé ici s'affiche quand même au-dessus.
+            <Card variant="paper2" style={styles.empty}>
+              <Ionicons name="cloud-offline-outline" size={26} color={colors.ink3} />
+              <Text style={styles.emptyText}>{t('events.mine.offline')}</Text>
+            </Card>
           ) : nothingYet ? (
             <Card variant="paper2" style={styles.empty}>
               <Ionicons name="megaphone-outline" size={26} color={colors.ink3} />
@@ -192,14 +202,20 @@ export default function MyEventsScreen() {
                 <Label style={styles.blockLabel}>{t('events.mine.savedTitle')}</Label>
                 {/* Lot E7 : une ligne enregistrée s'ouvre — détail, modification, suppression. */}
                 {events.map((e) => (
-                  <EventRow key={e.id} event={e} onPress={() => router.push(`/events/${e.id}`)} />
+                  <EventRow
+                    key={e.id}
+                    event={e}
+                    pendingOp={pendingOps.get(e.id) ?? null}
+                    onPress={() => router.push(`/events/${e.id}`)}
+                  />
                 ))}
-                {data && !data.events.last && (
+                {!!page && !page.last && (
                   <Button
-                    label={t('events.mine.loadMore')}
+                    label={network.online ? t('events.mine.loadMore') : t('offline.onlineOnly')}
                     variant="ghost"
                     onPress={loadMore}
                     loading={loadingMore}
+                    disabled={!network.online}
                     fullWidth
                     height={46}
                     style={{ marginTop: 6 }}

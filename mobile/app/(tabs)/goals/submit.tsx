@@ -15,21 +15,28 @@ import { useGoalsData } from '@/hooks/useGoalsData';
 import { goalCategoryMeta } from '@/constants/goalCategories';
 import { fmtAmount, fmtDate } from '@/utils/format';
 import { confirmDialog, notify } from '@/utils/dialogs';
-import { submitMyMemberPledges, type SubmitResponse } from '@/services/goalsApi';
+import { submitLocal } from '@/services/offline/goalsLocal';
 
 /**
  * Soumission INDIVIDUELLE (RG-BQ-06, JP 16/08) — chacun verrouille SES engagements. Il n'y a plus
  * de soumission « au nom de l'assemblée » : le paramètre `unitId` a disparu avec la route qui le
  * servait. Le suivi d'assemblée est devenu un compteur de personnes (« 7/12 »).
+ *
+ * <p>D-HL-23 (JP 07/12, lot OFF-4) : la soumission est ENREGISTRÉE SUR LE TÉLÉPHONE puis mise en file ; elle part
+ * APRÈS les engagements et avancements de la même année encore en attente. Tant que le serveur ne l'a pas acceptée,
+ * l'écran affiche « Soumis — en attente d'envoi » ; un refus (`DEADLINE_PASSED`, `NO_PLEDGE_TO_SUBMIT`…) devient
+ * « Non envoyé » sur « Mes objectifs » ; `ALREADY_SUBMITTED` vaut succès (G4).
  */
 export default function SubmitScreen() {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const { year: yearParam } = useLocalSearchParams<{ year?: string }>();
   const year = yearParam ? Number(yearParam) : null;
-  const { goal, lines, pledges, submitted, loading, reload } = useGoalsData(year);
+  const { goal, lines, pledges, submitted, loading, submitPending } = useGoalsData(year);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<SubmitResponse | null>(null);
+  /** Soumission enregistrée : nombre d'engagements verrouillés et instant de la saisie. */
+  const [done, setDone] = useState<{ lockedPledges: number; submittedAt: Date } | null>(null);
+  const targetYear = year ?? goal?.currentYear ?? null;
 
   const declaredLines = lines.filter((l) => l.pledge != null);
   const currency = goal?.defaultCurrency ?? 'EUR';
@@ -46,23 +53,15 @@ export default function SubmitScreen() {
   };
 
   const doSubmit = async () => {
+    if (targetYear == null) return;
     setSubmitting(true);
     try {
-      const res = await submitMyMemberPledges(year ?? undefined);
-      setDone(res);
-      await reload();
-    } catch (e: any) {
-      // Les 422 métier portent leur code dans `error` : on les traite explicitement plutôt que de
-      // deviner sur le message (⚠ DEADLINE_PASSED reste levé — la date limite bloque toujours).
-      const code = e?.response?.data?.error;
-      const known: Record<string, string> = {
-        NO_PLEDGE_TO_SUBMIT: t('errors.goals.NO_PLEDGE_TO_SUBMIT'),
-        ALREADY_SUBMITTED: t('errors.goals.ALREADY_SUBMITTED'),
-        DEADLINE_PASSED: t('errors.goals.DEADLINE_PASSED'),
-        NO_ASSEMBLY_ATTACHMENT: t('errors.goals.NO_ASSEMBLY_ATTACHMENT'),
-        YEAR_NOT_OPEN: t('errors.goals.YEAR_NOT_OPEN'),
-      };
-      notify(t('common.appName'), known[code] ?? e?.response?.data?.message ?? t('submit.failed'));
+      // Les 422 métier (⚠ DEADLINE_PASSED reste levé — la date limite bloque toujours) sont tranchés à l'envoi et
+      // traduits par leur code (`errors.goals.*`) dans « Non envoyé ».
+      await submitLocal(targetYear);
+      setDone({ lockedPledges: declaredLines.length, submittedAt: new Date() });
+    } catch {
+      notify(t('common.appName'), t('submit.failed'));
     } finally {
       setSubmitting(false);
     }
@@ -75,9 +74,11 @@ export default function SubmitScreen() {
           <View style={styles.checkBubble}>
             <Ionicons name="lock-closed" size={34} color={colors.white} />
           </View>
-          <Text style={styles.successTitle}>{t('submit.successTitle')}</Text>
+          <Text style={styles.successTitle}>
+            {submitPending ? t('offline.goals.submittedPending') : t('submit.successTitle')}
+          </Text>
           <Text style={styles.successHint}>
-            {t('submit.successHint', { count: done.lockedPledges, date: fmtDate(new Date(done.submittedAt)) })}
+            {t('submit.successHint', { count: done.lockedPledges, date: fmtDate(done.submittedAt) })}
           </Text>
         </View>
         <Button
@@ -143,7 +144,9 @@ export default function SubmitScreen() {
           </Card>
 
           {submitted ? (
-            <Text style={styles.alreadyText}>{t('submit.alreadySubmitted')}</Text>
+            <Text style={styles.alreadyText}>
+              {submitPending ? t('offline.goals.submittedPending') : t('submit.alreadySubmitted')}
+            </Text>
           ) : (
             <Button
               label={t('submit.confirmBtn')}

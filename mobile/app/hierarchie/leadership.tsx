@@ -40,6 +40,15 @@ import {
   type SupervisionOverview,
   type SupervisionRequestView,
 } from '@/services/leadersApi';
+import { useAuth } from '@/contexts/AuthContext';
+import { writeOwned } from '@/services/offline/ownedStore';
+import { useNetworkStatus } from '@/services/offline/network';
+import {
+  LEAD_AGE_SHORT,
+  LEAD_HIER_SUPERVISION,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /**
  * Page 2 de la Hiérarchie, « Mon leadership » — D-HIE-01..07 (JP 28/10), GRATUITE. Remplace l'écran
@@ -56,6 +65,10 @@ import {
  *  - Qui me suit (`followedBy`, P-HIE-c) : Retirer à tout moment (D-HIE-04).
  * Compte non éligible (`!canDesignate`, P-HIE-a) : « Mon superviseur » seule, en lecture.
  * Chaque mutation renvoie l'aperçu à jour : on l'affiche tel quel, sans recalcul.
+ *
+ * D-HL-37 (JP 08/12, lot OFF-6) : l'aperçu se lit d'abord sur le téléphone (`lead.hier.supervision`, « Données du … »
+ * hors ligne) ; l'aperçu renvoyé par une mutation y est écrit tel quel. Toutes les actions (déclarer, désigner,
+ * valider, refuser, annuler, retirer, rechercher, partager) restent EN LIGNE : grisées sans réseau (RG-HL-47).
  */
 
 const errCode = (err: any): string | null => err?.response?.data?.error ?? null;
@@ -73,9 +86,18 @@ export default function MyLeadershipScreen() {
   const { t } = useLanguage();
   const tl = (k: string, o?: Record<string, unknown>) => t(`hierarchy.leadership.${k}`, o);
 
-  const [data, setData] = useState<SupervisionOverview | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const { me } = useAuth();
+  const ownerId = me?.id ?? null;
+  const { online } = useNetworkStatus();
+  const res = useLeadResource<SupervisionOverview>(
+    LEAD_HIER_SUPERVISION,
+    ({ timeout }) => fetchSupervisionOverview({ timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT },
+  );
+  const data = res.data;
+  const loading = res.loading && online;
+  const error = !data && !!res.error && online;
+  const offlineLine = useLeadOfflineLine(res);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -84,19 +106,12 @@ export default function MyLeadershipScreen() {
   // Désignation descendante : recherche dans une feuille.
   const [designOpen, setDesignOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      setData(await fetchSupervisionOverview());
-      setError(false);
-    } catch {
-      setError(true);
-    }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { refresh } = res;
+  const load = refresh;
+  /** Aperçu renvoyé par le serveur après une mutation : affiché tel quel (écrit dans le cache, les écrans suivent). */
+  const setData = (value: SupervisionOverview) => {
+    if (ownerId) void writeOwned(ownerId, LEAD_HIER_SUPERVISION, value);
+  };
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -221,6 +236,8 @@ export default function MyLeadershipScreen() {
         <Text style={styles.subtitle}>{tl('intro')}</Text>
 
         {error && <Text style={styles.empty}>{tl('loadError')}</Text>}
+        {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
+        {!online && <Text style={styles.savedAt}>{t('offline.onlineOnly')}</Text>}
 
         {/* ---- Mon superviseur : déclaration montante INCHANGÉE (D-HIE-04, RG-HIE-21) ---- */}
         <Text style={styles.sectionTitle}>{t('supervisor.mine')}</Text>
@@ -235,6 +252,7 @@ export default function MyLeadershipScreen() {
               label={supervisor ? t('supervisor.change') : t('supervisor.declare')}
               variant={supervisor ? 'ghost' : 'primary'}
               onPress={() => setSupSearchOpen((v) => !v)}
+              disabled={!online}
               fullWidth
               height={46}
               style={{ marginTop: 14 }}
@@ -258,7 +276,7 @@ export default function MyLeadershipScreen() {
               noResult={t('supervisor.noResult')}
               search={searchSupervisorCandidates}
               searchErrorText={errorText}
-              disabled={busy !== null}
+              disabled={busy !== null || !online}
               onPick={declareSupervisor}
             />
             <InviteBox />
@@ -287,7 +305,7 @@ export default function MyLeadershipScreen() {
                         variant="ghost"
                         height={40}
                         style={{ flex: 1 }}
-                        disabled={busy !== null}
+                        disabled={busy !== null || !online}
                         onPress={() => void refuse(r)}
                       />
                       <Button
@@ -295,7 +313,7 @@ export default function MyLeadershipScreen() {
                         height={40}
                         style={{ flex: 1 }}
                         loading={busy === r.id}
-                        disabled={busy !== null && busy !== r.id}
+                        disabled={!online || (busy !== null && busy !== r.id)}
                         onPress={() => void accept(r)}
                       />
                     </View>
@@ -329,7 +347,7 @@ export default function MyLeadershipScreen() {
                     height={38}
                     style={{ marginTop: 10 }}
                     loading={busy === r.id}
-                    disabled={busy !== null && busy !== r.id}
+                    disabled={!online || (busy !== null && busy !== r.id)}
                     onPress={() => void cancel(r)}
                   />
                 </Card>
@@ -341,7 +359,7 @@ export default function MyLeadershipScreen() {
               fullWidth
               height={46}
               style={{ marginTop: 12 }}
-              disabled={busy !== null}
+              disabled={busy !== null || !online}
               iconLeft={<Ionicons name="person-add-outline" size={17} color={colors.white} />}
             />
           </>
@@ -367,7 +385,7 @@ export default function MyLeadershipScreen() {
                   height={38}
                   style={{ marginTop: 10 }}
                   loading={busy === data.followedBy.id}
-                  disabled={busy !== null && busy !== data.followedBy.id}
+                  disabled={!online || (busy !== null && busy !== data.followedBy.id)}
                   onPress={() => void revoke(data.followedBy!)}
                 />
               </Card>
@@ -400,7 +418,7 @@ export default function MyLeadershipScreen() {
                   noResult={tl('noResult')}
                   search={searchDesigneeCandidates}
                   searchErrorText={errorText}
-                  disabled={busy !== null}
+                  disabled={busy !== null || !online}
                   onPick={(p) => void designate(p)}
                 />
               )}
@@ -515,6 +533,7 @@ function PersonSearch({
 /** Invitation à créer un compte (reprise de l'ancien écran « Mon superviseur »). */
 function InviteBox() {
   const { t } = useLanguage();
+  const { online } = useNetworkStatus();
   const shareInvitation = async () => {
     try {
       await Share.share({ message: t('supervisor.shareMessage') });
@@ -532,6 +551,7 @@ function InviteBox() {
         label={t('supervisor.invite')}
         variant="ghost"
         onPress={shareInvitation}
+        disabled={!online}
         fullWidth
         height={46}
         style={{ marginTop: 10 }}
@@ -542,6 +562,7 @@ function InviteBox() {
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 2 },
   title: { fontFamily: fonts.serif, fontSize: 26, color: colors.ink, letterSpacing: -0.4, flex: 1 },
   subtitle: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 4, lineHeight: 18 },

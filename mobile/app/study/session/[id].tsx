@@ -28,33 +28,56 @@ import StudyQuestionList, {
   type StudyAnswerValue,
 } from '@/components/StudyQuestionList';
 import { colors, fonts, radii } from '@/theme';
-import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   cancelStudySession,
   finishStudySession,
   getStudySession,
-  putMyStudyAnswers,
-  reviewMyStudyAnswer,
   startStudyCorrection,
-  submitStudyCatchUp,
   studyErrorCode,
   studyErrorMessage,
   type StudyQuestionView,
   type StudySessionDetail,
+  type StudySessionSummary,
   type StudyVerdict,
 } from '@/services/assemblyApi';
 import {
-  acknowledgeStudyDraft,
-  emptyStudyDraft,
-  isEmptyStudyAnswer,
-  loadStudyDraft,
-  pendingStudyInputs,
-  purgeStudyDraft,
-  saveStudyDraft,
-  setDraftAnswer,
-  type StudyDraft,
-} from '@/services/studyDraft';
+  DIRECT_WRITE_TIMEOUT_MS,
+  READ_TIMEOUT_MS,
+  getNetworkSnapshot,
+  isTransportFailure,
+  useNetworkStatus,
+} from '@/services/offline/network';
+import { runSync } from '@/services/offline/orchestrator';
+import {
+  lessonByChapter,
+  meetingDay,
+  useStudyPackage,
+  type StudyOfflineAssembly,
+  type StudyOfflineLesson,
+  type StudyOfflineState,
+} from '@/services/offline/studyPackage';
+import {
+  discardLocalCopy,
+  followServerSession,
+  isLocalSynced,
+  isStudyDiskFull,
+  lessonFromDetail,
+  openServerSessionCopy,
+  pilotFinish,
+  pilotStartCorrection,
+  requestCatchUpSubmit,
+  seedFromServerCopy,
+  setLocalAnswer,
+  setLocalVerdict,
+  startLocalCorrection,
+  startPilotSession,
+  stubStudyUnit,
+  useStudyLocal,
+  useStudyWriteFailed,
+  type LocalCopy,
+} from '@/services/offline/studyLocal';
+import { answerPoints, centsToPoints, isAnsweredValue, orderOfTopNumber, provisionalScore, rangeOf } from '@/utils/studyScoring';
 import { fmtPoints } from '@/utils/format';
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { goBack } from '@/utils/navigation';
@@ -64,13 +87,11 @@ import { goBack } from '@/utils/navigation';
  * `status` (RG-ETU-01) :
  * <ul>
  *   <li>*Répondre* (`REPONSES_OUVERTES`) — les questions de la leçon, compteur « 5 / 14 répondues ·
- *       enregistré ✓ ». D-ETU-11 : chaque saisie va d'abord au brouillon du téléphone
- *       (`services/studyDraft`, hors ligne compris), puis part en LOT (`PUT …/my-answers`, upsert :
- *       rejouer donne le même état) ; les `ignoredQuestionIds` sont retirées et signalées ;</li>
+ *       enregistré ✓ » ;</li>
  *   <li>*Correction* (`CORRECTION`) — la saisie se verrouille côté téléphone (RG-ETU-03) ; on
  *       échange les téléphones : le voisin corrige la copie DU COMPTE CONNECTÉ (RG-ETU-10), les
  *       `PERSONNELLE` restent masquées (RG-ETU-08) ;</li>
- *   <li>*Ma note* (`TERMINEE`) — note / max, lien vers la progression ; le brouillon est purgé.</li>
+ *   <li>*Ma note* (`TERMINEE`) — note / max, lien vers la progression.</li>
  * </ul>
  * Panneau DIRIGEANT (`leader`, D-ETU-07) : nombre de répondants, *Passer à la correction*,
  * *Annuler* (D-ETU-22, confirmation), avis restants, *Terminer*. Le dirigeant est aussi répondant
@@ -80,44 +101,40 @@ import { goBack } from '@/utils/navigation';
  * de l'unité et de la leçon, actions des membres) ; à `TERMINEE`, « Cette semaine, chaque membre
  * doit : » pour tous les lecteurs (`memberActions`, envoyées par le serveur à ce moment-là).
  *
- * <p>D-ETU-11 (JP 21/10, « hors ligne compris ») : la dernière séance reçue est gardée avec le
- * brouillon (`StudyDraft.session`) ; rouverte sans réseau (app tuée par l'OS), la séance s'affiche
- * depuis elle et le membre continue à répondre — le serveur tranche au retour (RG-ETU-04).
- *
  * <p>D-ETU-23 : pas de temps réel — l'écran relit la séance ≈ toutes les 5 s, SEULEMENT au premier
- * plan et tant qu'il a le focus (et jamais une fois terminée). Pas de react-query : useState +
- * useFocusEffect.
+ * plan, tant qu'il a le focus, et (D-HL, JP 07/12) seulement avec du réseau, avec un délai court.
  *
- * <p>Avenant 05 (lot ETU11, JP 23/10) — une leçon en plusieurs séances :
+ * <p>Avenant 05 (lot ETU11, JP 23/10) — une leçon en plusieurs séances : en-tête « Leçon 1 · questions
+ * 1 à 20 » (D-ETU-38), « S'arrêter après la question : [N] » (D-ETU-40), MODE RATTRAPAGE du même écran
+ * (D-ETU-44/45 : séance `TERMINEE`, `catchUpOpen`, pas de copie envoyée — aucune réponse du manuel avant
+ * « Envoyer ma copie »).
+ *
+ * <p>Chantier « hors-ligne total » (JP 07/12, lot OFF-1, contrat 07_12_2026/02 §7.6) — LOCAL D'ABORD :
  * <ul>
- *   <li>D-ETU-38 : en-tête « Leçon 1 · questions 1 à 20 » (plage de la séance ; avant la correction,
- *       la fin est la dernière question reçue = fin de la leçon) ;</li>
- *   <li>D-ETU-40 : *Passer à la correction* ouvre le sélecteur « S'arrêter après la question : [N] »
- *       (questions de premier niveau de la plage, défaut = la dernière), puis confirme. Les
- *       questions au-delà de N quittent la séance : les saisies non envoyées qui les visent sont
- *       retirées du brouillon (le serveur garde celles déjà reçues pour la séance suivante, D-ETU-41) ;</li>
- *   <li>D-ETU-44/45 : MODE RATTRAPAGE du même écran — séance `TERMINEE`, `catchUpOpen` du serveur,
- *       pas de copie envoyée : saisie comme en séance (brouillon hors ligne `studyDraft`, lot
- *       `PUT …/my-answers`), aucune réponse du manuel (le serveur les masque), bouton « Envoyer ma
- *       copie » avec confirmation ; ensuite la copie corrigée se lit comme à `TERMINEE`, les
- *       réponses écrites attendant l'avis du dirigeant. Pas de relecture toutes les 5 s pendant le
- *       rattrapage (personne d'autre ne fait avancer la séance) : seul le lot en attente repart.</li>
+ *   <li>RG-HL-30 : premier rendu sans attendre le réseau — résumé de la séance pris dans l'état téléchargé (séance
+ *       en cours, séances récentes, rattrapages) ou dans le dernier détail reçu, questions de la plage prises dans le
+ *       contenu téléchargé (corrigés masqués comme le ferait le serveur, RG-ETU-12 / RG-HL-36), réponses prises dans la
+ *       copie locale (`studyLocal`, mode SESSION ou CATCH_UP) ;</li>
+ *   <li>D-HL-10 (JP 07/12, lève D-ETU-11 sur le mobile) : saisie, avis et « Envoyer ma copie » s'écrivent sur le
+ *       téléphone puis partent par la file du socle (`studySync`) — `putMyStudyAnswers`, `reviewMyStudyAnswer` et
+ *       `submitStudyCatchUp` ne sont plus appelés par le mobile. « Enregistré ✓ » = écho du serveur à jour, sinon
+ *       « Enregistré sur le téléphone ». Un refus du serveur n'efface plus rien : il va dans « Non synchronisé » ;</li>
+ *   <li>D-HL-09 (JP 07/12) : sans réseau, le membre passe lui-même à la correction (sa copie continue sur l'écran
+ *       local `study/local/[clientId]`) ;</li>
+ *   <li>§7.5.4 : le pilotage en ligne échoue sur le TRANSPORT → la séance passe sur le téléphone du dirigeant
+ *       (`startPilotSession` avec ce `sessionId`), puis l'écran local ; tant qu'elle existe, cet écran y renvoie.
+ *       Annuler une séance du serveur reste en ligne seulement (§7.10).</li>
  * </ul>
  */
 
 const POLL_MS = 5000;
-/** Délai entre la dernière frappe et l'écriture du brouillon + l'envoi du lot. */
-const SAVE_DEBOUNCE_MS = 700;
-
-type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 
 /**
  * D-ETU-44/45 (JP 23/10) — l'appelant rattrape cette séance : TERMINEE, `catchUpOpen` du serveur,
  * répondant, et pas de copie déjà envoyée (aucune, ou RATTRAPAGE sans `submittedAt`).
  * D-ETU-47 (JP 23/10, avenant 05 §8) : une copie APP faite des SEULES réponses reportées (D-ETU-41)
  * est rattrapable — le serveur le dit par `catchUpOpen` ; l'app ne refait pas le tri, elle accepte
- * toute copie non PAPIER non envoyée. Ses réponses reportées sont déjà dans `myCopy.answers` : elles
- * s'affichent pré-remplies (sous le brouillon) et partent avec l'envoi.
+ * toute copie non PAPIER non envoyée.
  */
 function isCatchUpWriting(d: StudySessionDetail | null | undefined): boolean {
   if (!d || d.session.status !== 'TERMINEE' || !d.catchUpOpen || !d.participant) return false;
@@ -125,158 +142,198 @@ function isCatchUpWriting(d: StudySessionDetail | null | undefined): boolean {
   return !c || (c.source !== 'PAPIER' && !c.submittedAt);
 }
 
+/** Séance connue de l'état téléchargé (RG-HL-30) : en cours, récente, « à confirmer » ou à rattraper. */
+function sessionInState(
+  state: StudyOfflineState | null,
+  sessionId: string,
+): { summary: StudySessionSummary; assembly: StudyOfflineAssembly; catchUp: boolean } | null {
+  if (!state) return null;
+  for (const a of state.assemblies) {
+    const known =
+      (a.currentSession?.id === sessionId ? a.currentSession : null) ??
+      a.recentSessions.find((s) => s.id === sessionId) ??
+      a.unconfirmedSessions.find((s) => s.id === sessionId);
+    if (known) return { summary: known, assembly: a, catchUp: a.catchUps.some((c) => c.sessionId === sessionId) };
+    const c = a.catchUps.find((x) => x.sessionId === sessionId);
+    if (c) {
+      return {
+        assembly: a,
+        catchUp: true,
+        summary: {
+          id: c.sessionId,
+          unitId: a.unitId,
+          unitName: a.unitName,
+          moduleId: c.moduleId,
+          moduleCode: c.moduleCode,
+          moduleName: c.moduleName,
+          moduleLanguage: a.language,
+          chapterId: c.chapterId,
+          lessonNumber: c.lessonNumber,
+          lessonTitle: c.lessonTitle,
+          status: 'TERMINEE',
+          maxScore: 0,
+          openedAt: c.finishedAt,
+          correctionAt: c.finishedAt,
+          finishedAt: c.finishedAt,
+          copyCount: 0,
+          firstQuestionNumber: c.firstQuestionNumber,
+          lastQuestionNumber: c.lastQuestionNumber,
+          questionCount: c.questionCount,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+/** Questions de la plage d'une séance, prises dans la leçon téléchargée. */
+function rangeQuestions(lesson: StudyOfflineLesson, s: StudySessionSummary): StudyQuestionView[] {
+  const first = orderOfTopNumber(lesson.questions, s.firstQuestionNumber) ?? lesson.questions.find((q) => !q.parentId)?.orderIndex ?? 0;
+  const last = s.status === 'REPONSES_OUVERTES' ? null : orderOfTopNumber(lesson.questions, s.lastQuestionNumber);
+  return rangeOf(lesson.questions, first, last);
+}
+
+const meetingDateOf = (s: StudySessionSummary) => s.meetingDate ?? meetingDay(new Date(s.openedAt));
+
 export default function StudySessionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const sessionId = typeof id === 'string' ? id : '';
   const { t, language } = useLanguage();
-  const { me } = useAuth();
-  const userId = me?.id ?? null;
+  const pkg = useStudyPackage();
+  const local = useStudyLocal();
+  const net = useNetworkStatus();
+  // D-HL-40 (b) (JP 08/12) : saisie annulée faute de place sur le téléphone → bandeau `errors.saveFailed` (10 s).
+  const writeFailed = useStudyWriteFailed();
 
   const [detail, setDetail] = useState<StudySessionDetail | null>(null);
-  const [draft, setDraft] = useState<StudyDraft>(emptyStudyDraft);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
-  const [offline, setOffline] = useState(false);
-  const [saveState, setSaveState] = useState<SaveState>('idle');
-  const [sendError, setSendError] = useState<string | null>(null);
-  const [ignoredCount, setIgnoredCount] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [reviewing, setReviewing] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
-  // D-ETU-40 (JP 23/10) : sélecteur « S'arrêter après la question » ouvert.
-  const [stopPicker, setStopPicker] = useState(false);
+  // D-ETU-40 (JP 23/10) : sélecteur « S'arrêter après la question » ouvert (dirigeant, ou membre hors ligne).
+  const [stopPicker, setStopPicker] = useState<'leader' | 'member' | null>(null);
 
-  // Références lues par les rappels asynchrones (minuterie, envoi) : toujours la dernière valeur.
-  const draftRef = useRef<StudyDraft>(emptyStudyDraft());
   const statusRef = useRef<string | null>(null);
-  // D-ETU-44 (JP 23/10) : rattrapage en cours — la séance est TERMINEE mais la saisie reste ouverte.
   const catchUpRef = useRef(false);
-  // D-ETU-40 (JP 23/10) : questions de la séance affichée — une saisie hors plage ne part pas.
-  const questionIdsRef = useRef<Set<string> | null>(null);
-  const sendingRef = useRef(false);
   const refreshingRef = useRef(false);
-  // Pas d'écriture du brouillon avant sa lecture : elle écraserait les réponses gardées hors ligne.
-  const draftLoadedRef = useRef(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // `flush` relit la séance sur STUDY_SESSION_LOCKED : référence, pour éviter une dépendance circulaire.
-  const refreshRef = useRef<((force?: boolean) => Promise<void>) | null>(null);
+  const openingCopyRef = useRef<string | null>(null);
 
-  const applyDraft = useCallback((next: StudyDraft) => {
-    draftRef.current = next;
-    setDraft(next);
-  }, []);
+  const fromState = useMemo(() => sessionInState(pkg.state, sessionId), [pkg.state, sessionId]);
+  // Copie de séance, ou de rattrapage quand l'appelant rattrape cette séance (D-ETU-44 : copies distinctes).
+  const wantsCatchUp = (fromState?.catchUp ?? false) || isCatchUpWriting(detail);
+  const sessionCopies = local.copies.filter((c) => c.sessionId === sessionId || c.server?.sessionId === sessionId);
+  const copy: LocalCopy | undefined =
+    sessionCopies.find((c) => (c.mode === 'CATCH_UP') === wantsCatchUp) ?? (wantsCatchUp ? undefined : sessionCopies[0]);
+  const pilotLocal = local.pilots.find((p) => p.sessionId === sessionId || p.server?.sessionId === sessionId);
 
-  const purge = useCallback(() => {
-    if (userId && sessionId) void purgeStudyDraft(userId, sessionId);
-    applyDraft(emptyStudyDraft());
-  }, [userId, sessionId, applyDraft]);
+  // §7.5.4 : la séance a continué sur le téléphone du dirigeant — l'écran local fait foi.
+  useEffect(() => {
+    if (pilotLocal) router.replace({ pathname: '/study/local/[clientId]', params: { clientId: pilotLocal.clientId } });
+  }, [pilotLocal]);
+
+  const summary: StudySessionSummary | null = detail?.session ?? fromState?.summary ?? copy?.server?.session ?? null;
+  const chapterId = summary?.chapterId ?? null;
+  const found = useMemo(() => lessonByChapter(pkg.content, chapterId), [pkg.content, chapterId]);
+  const lesson: StudyOfflineLesson | null = found?.lesson ?? copy?.lesson ?? null;
+  const assembly = fromState?.assembly ?? null;
 
   /**
-   * Affiche la séance reçue du serveur et la garde avec le brouillon (D-ETU-11, réouverture hors
-   * ligne) ; `TERMINEE` purge tout. Écrite seulement si elle a changé (pas toutes les 5 s).
+   * Vue de la séance : le détail du serveur s'il a été reçu ; sinon (RG-HL-30) une vue locale de même forme,
+   * construite sans réseau. Les corrigés y sont masqués comme le ferait le serveur (RG-ETU-12) : pendant la saisie
+   * pour un répondant, et pendant tout rattrapage non envoyé.
    */
-  const showDetail = useCallback(
-    (fresh: StudySessionDetail) => {
-      statusRef.current = fresh.session.status;
-      catchUpRef.current = isCatchUpWriting(fresh);
-      questionIdsRef.current = new Set(fresh.questions.map((q) => q.id));
-      setDetail(fresh);
-      // D-ETU-44 (JP 23/10) : en rattrapage, le brouillon (et la séance gardée) restent jusqu'à l'envoi.
-      if (fresh.session.status === 'TERMINEE' && !catchUpRef.current) {
-        purge();
-        return;
-      }
-      if (!userId || !sessionId || !draftLoadedRef.current) return;
-      if (JSON.stringify(draftRef.current.session ?? null) === JSON.stringify(fresh)) return;
-      const next: StudyDraft = { ...draftRef.current, session: fresh };
-      applyDraft(next);
-      void saveStudyDraft(userId, sessionId, next);
-    },
-    [userId, sessionId, purge, applyDraft],
-  );
+  const copyMode = copy?.mode ?? null;
+  const hasCopy = !!copy;
+  const view: StudySessionDetail | null = useMemo(() => {
+    if (detail) return detail;
+    if (!summary || !lesson) return null;
+    const leader = assembly?.leader ?? false;
+    const catchUpOpen = fromState?.catchUp ?? copyMode === 'CATCH_UP';
+    const masked = catchUpOpen || (summary.status === 'REPONSES_OUVERTES' && !leader);
+    const questions = rangeQuestions(lesson, summary).map((q) =>
+      masked ? { ...q, answerKey: null, expectedAnswer: null } : q,
+    );
+    return {
+      session: summary,
+      moduleBookTitle: found?.unit.bookTitle ?? null,
+      lessonPortion: lesson.portion,
+      leader,
+      participant: assembly?.participant ?? hasCopy,
+      questions,
+      myCopy: null,
+      pendingReviewCount: null,
+      moduleLeaderNotes: leader ? (found?.unit.leaderNotes ?? null) : null,
+      lessonLeaderNotes: leader ? lesson.leaderNotes : null,
+      memberActions: summary.status === 'TERMINEE' || leader ? lesson.memberActions : null,
+      catchUpOpen,
+      canPilot: assembly?.canPilot,
+    };
+  }, [detail, summary, lesson, assembly, fromState, copyMode, hasCopy, found]);
 
-  /** Envoie le lot des saisies non accusées (D-ETU-11) — sans effet s'il n'y a rien. */
-  const flush = useCallback(async () => {
-    if (!userId || !sessionId || sendingRef.current) return;
-    if (statusRef.current === 'TERMINEE' && !catchUpRef.current) return;
-    // D-ETU-41 (JP 23/10) : en REPONSES_OUVERTES / CORRECTION, une saisie non accusée qui vise une
-    // question retirée par la coupe (au-delà de « s'arrêter après ») part TELLE QUELLE : le serveur la
-    // garde sans la noter pour le report à la séance suivante (ou la renvoie dans
-    // `ignoredQuestionIds` si elle est hors délai). D-ETU-44 (JP 23/10) : seul le RATTRAPAGE refuse
-    // le lot entier pour une question hors plage — c'est là seulement qu'on l'abandonne.
-    const known = questionIdsRef.current;
-    if (catchUpRef.current && known && known.size > 0) {
-      const outside = draftRef.current.pending.filter((qid) => !known.has(qid));
-      if (outside.length > 0) {
-        const kept: StudyDraft = {
-          ...draftRef.current,
-          answers: { ...draftRef.current.answers },
-          pending: draftRef.current.pending.filter((qid) => known.has(qid)),
-        };
-        for (const qid of outside) delete kept.answers[qid];
-        applyDraft(kept);
-        void saveStudyDraft(userId, sessionId, kept);
-      }
-    }
-    const inputs = pendingStudyInputs(draftRef.current);
-    if (inputs.length === 0) return;
-    sendingRef.current = true;
-    try {
-      const res = await putMyStudyAnswers(sessionId, inputs);
-      let next = acknowledgeStudyDraft(draftRef.current, inputs, res.ignoredQuestionIds);
-      // La séance gardée hors ligne suit la copie accusée (D-ETU-11).
-      if (res.copy && next.session) next = { ...next, session: { ...next.session, myCopy: res.copy } };
-      applyDraft(next);
-      void saveStudyDraft(userId, sessionId, next);
-      setOffline(false);
-      setSendError(null);
-      if (res.ignoredQuestionIds.length) setIgnoredCount((n) => n + res.ignoredQuestionIds.length);
-      if (res.copy) setDetail((d) => (d ? { ...d, myCopy: res.copy } : d));
-    } catch (e: any) {
-      if (!e?.response) {
-        // Hors ligne : le brouillon reste, le lot repartira au prochain rafraîchissement.
-        setOffline(true);
-      } else if (e.response.status >= 500) {
-        setSendError(studyErrorMessage(e, t));
-      } else {
-        // Refus définitif du lot (séance terminée, forme invalide, droits) : le rejouer ne
-        // changerait rien. On retire les saisies non accusées — la copie du serveur fait foi.
-        const code = studyErrorCode(e);
-        setSendError(studyErrorMessage(e, t));
-        const kept: StudyDraft = { ...draftRef.current, answers: { ...draftRef.current.answers }, pending: [] };
-        for (const i of inputs) delete kept.answers[i.questionId];
-        applyDraft(kept);
-        void saveStudyDraft(userId, sessionId, kept);
-        if (code === 'STUDY_SESSION_LOCKED' || code === 'STUDY_CATCH_UP_CLOSED') void refreshRef.current?.(true);
-      }
-    } finally {
-      sendingRef.current = false;
-    }
-  }, [userId, sessionId, t, applyDraft]);
+  const catchUp = isCatchUpWriting(view) && !copy?.submitRequested;
+  const viewStatus = view?.session.status ?? null;
+  useEffect(() => {
+    if (viewStatus) statusRef.current = viewStatus;
+    catchUpRef.current = catchUp;
+  }, [viewStatus, catchUp]);
 
-  /** Relit la séance (cible du rafraîchissement ≈ 5 s, D-ETU-23), puis envoie le lot en attente. */
+  // La copie locale de l'appelant existe dès que la séance est connue (répondant, saisie ou correction possible).
+  useEffect(() => {
+    if (!view || !view.participant || copy || pilotLocal) return;
+    const s = view.session;
+    const writable = s.status !== 'TERMINEE' || isCatchUpWriting(view);
+    if (!writable || openingCopyRef.current === s.id) return;
+    openingCopyRef.current = s.id;
+    void openServerSessionCopy(
+      isCatchUpWriting(view) ? 'CATCH_UP' : 'SESSION',
+      {
+        sessionId: s.id,
+        unitId: s.unitId,
+        unitName: s.unitName,
+        chapterId: s.chapterId,
+        moduleName: s.moduleName,
+        firstQuestionNumber: s.firstQuestionNumber ?? null,
+        meetingDate: meetingDateOf(s),
+      },
+      detail,
+    ).catch(() => {
+      openingCopyRef.current = null;
+    });
+  }, [view, copy, pilotLocal, detail]);
+
+  // §7.6 : la copie suit le statut connu de la séance, et une copie vide est amorcée par celle du serveur.
+  useEffect(() => {
+    if (!copy || !summary) return;
+    if (copy.mode !== 'CATCH_UP') void followServerSession(copy.clientId, summary);
+  }, [copy, summary]);
+  useEffect(() => {
+    if (copy && detail?.myCopy && Object.keys(copy.answers).length === 0) void seedFromServerCopy(copy.clientId, detail);
+  }, [copy, detail]);
+
+  /** Relit la séance (≈ 5 s, D-ETU-23) — avec du réseau seulement, délai court (RG-HL-30). */
   const refresh = useCallback(
     async (force = false) => {
       if (!sessionId || refreshingRef.current) return;
       if (!force && statusRef.current === 'TERMINEE') return;
+      if (!getNetworkSnapshot().online) {
+        setLoading(false);
+        return;
+      }
       refreshingRef.current = true;
       try {
-        const fresh = await getStudySession(sessionId);
-        showDetail(fresh);
+        const fresh = await getStudySession(sessionId, { timeout: READ_TIMEOUT_MS });
+        setDetail(fresh);
         setLoadError(null);
-        setOffline(false);
-        if (fresh.session.status !== 'TERMINEE' || catchUpRef.current) void flush();
       } catch (e: any) {
-        if (!e?.response) {
-          // Hors ligne : la séance gardée avec le brouillon reste affichée (D-ETU-11).
-          setOffline(true);
-        } else if (studyErrorCode(e) === 'RESOURCE_NOT_FOUND' || e.response.status === 404) {
-          // Annulée par le dirigeant (D-ETU-22) : plus rien à envoyer, ni à relire.
+        if (isTransportFailure(e)) {
+          // Réseau trop lent ou absent : l'écran garde le local, la relecture suivante réessaiera.
+        } else if (studyErrorCode(e) === 'RESOURCE_NOT_FOUND' || e?.response?.status === 404) {
+          // Annulée par le dirigeant (D-ETU-22). La copie locale reste : son envoi sera refusé
+          // STUDY_OFFLINE_SESSION_DELETED et visible dans « Non synchronisé » (§7.6).
           statusRef.current = 'TERMINEE';
           setGone(true);
           setDetail(null);
-          purge();
         } else {
           setLoadError(studyErrorMessage(e, t));
         }
@@ -285,48 +342,16 @@ export default function StudySessionScreen() {
         setLoading(false);
       }
     },
-    [sessionId, t, purge, flush, showDetail],
+    [sessionId, t],
   );
-  useEffect(() => {
-    refreshRef.current = refresh;
-  }, [refresh]);
-
-  const persistNow = useCallback(async () => {
-    if (saveTimer.current) {
-      clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-    }
-    if (!userId || !sessionId) return;
-    const ok = await saveStudyDraft(userId, sessionId, draftRef.current);
-    setSaveState(ok ? 'saved' : 'failed');
-    await flush();
-  }, [userId, sessionId, flush]);
 
   useFocusEffect(
     useCallback(() => {
-      let cancelled = false;
-      void (async () => {
-        if (userId && sessionId) {
-          const stored = await loadStudyDraft(userId, sessionId);
-          if (cancelled) return;
-          applyDraft(stored);
-          draftLoadedRef.current = true;
-          if (stored.pending.length === 0 && Object.keys(stored.answers).length > 0) setSaveState('saved');
-          const cached = stored.session;
-          if (cached) {
-            // D-ETU-11 : la dernière séance reçue s'affiche en attendant le serveur (hors ligne compris).
-            setDetail((d) => d ?? cached);
-            if (statusRef.current == null) {
-              statusRef.current = cached.session.status;
-              catchUpRef.current = isCatchUpWriting(cached);
-              questionIdsRef.current = new Set(cached.questions.map((q) => q.id));
-            }
-          }
-        }
-        await refresh(true);
-      })();
-      // D-ETU-44 (JP 23/10) : en rattrapage, seul le lot en attente repart (pas de relecture).
-      const tick = () => (catchUpRef.current ? void flush() : void refresh());
+      void refresh(true);
+      // D-ETU-44 (JP 23/10) : pas de relecture pendant un rattrapage (personne d'autre ne fait avancer la séance).
+      const tick = () => {
+        if (!catchUpRef.current) void refresh();
+      };
       const timer = setInterval(() => {
         if (AppState.currentState === 'active') tick();
       }, POLL_MS);
@@ -334,138 +359,194 @@ export default function StudySessionScreen() {
         if (next === 'active') tick();
       });
       return () => {
-        cancelled = true;
         clearInterval(timer);
         sub.remove();
-        // Quitter l'écran n'abandonne pas une frappe récente.
-        if (saveTimer.current) void persistNow();
       };
-    }, [userId, sessionId, refresh, flush, applyDraft, persistNow]),
+    }, [refresh]),
   );
 
   const onAnswer = (q: StudyQuestionView, value: Pick<StudyAnswerValue, 'valueText' | 'valueOptions' | 'done'>) => {
     // RG-ETU-03 : verrouillé côté téléphone — sauf le rattrapage non envoyé (D-ETU-44, JP 23/10).
     if (statusRef.current !== 'REPONSES_OUVERTES' && !catchUpRef.current) return;
-    applyDraft(setDraftAnswer(draftRef.current, { questionId: q.id, ...value }));
-    setSaveState('saving');
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => void persistNow(), SAVE_DEBOUNCE_MS);
+    if (!copy) return;
+    void setLocalAnswer(copy.clientId, { questionId: q.id, questionNumber: q.number, ...value });
   };
 
-  const onReview = async (q: StudyQuestionView, verdict: StudyVerdict) => {
-    if (reviewing) return;
-    setReviewing(q.id);
-    try {
-      const copy = await reviewMyStudyAnswer(sessionId, q.id, verdict);
-      setDetail((d) => (d ? { ...d, myCopy: copy } : d));
-    } catch (e: any) {
-      notify(t('study.tile.title'), studyErrorMessage(e, t));
-      if (studyErrorCode(e) === 'STUDY_SESSION_NOT_OPEN') void refresh(true);
-    } finally {
-      setReviewing(null);
+  /** D-HL-10 (JP 07/12) : l'avis s'écrit dans la copie locale, puis part avec elle. */
+  const onReview = (q: StudyQuestionView, verdict: StudyVerdict) => {
+    if (copy) void setLocalVerdict(copy.clientId, q.id, verdict);
+  };
+
+  /**
+   * §7.5.4 (JP 07/12) — le pilotage en ligne n'a pas abouti faute de réseau : la séance continue sur le téléphone
+   * du dirigeant, avec le même `sessionId`, puis l'écran local.
+   */
+  const continueOffline = async (kind: 'correction' | 'finish', last: string | null) => {
+    if (!view) return;
+    const s = view.session;
+    const offLesson = lesson ?? (detail ? lessonFromDetail(detail) : null);
+    const start = s.firstQuestionNumber ?? offLesson?.topLevelNumbers[0] ?? null;
+    if (!offLesson || !start) {
+      notify(t('study.tile.title'), t('offline.onlineOnlyHint'));
+      return;
     }
+    let res: Awaited<ReturnType<typeof startPilotSession>>;
+    try {
+      res = await startPilotSession({
+        unitId: s.unitId,
+        lesson: offLesson,
+        unit: found?.unit ?? stubStudyUnit(s.moduleName, s),
+        meetingDate: meetingDateOf(s),
+        startQuestionNumber: start,
+        sessionId: s.id,
+        openedAt: s.openedAt,
+        unitName: s.unitName,
+      });
+    } catch (e) {
+      // D-HL-40 (b) (JP 08/12) : disque plein → rien de créé ; l'écran reste ouvert et le dit.
+      notify(t('study.tile.title'), isStudyDiskFull(e) ? t('errors.saveFailed') : t('offline.errors.generic'));
+      return;
+    }
+    if (res === 'ALREADY_TODAY') {
+      notify(t('study.tile.title'), t('study.offline.oneSessionPerDay'));
+      return;
+    }
+    if (kind === 'correction') await pilotStartCorrection(res.clientId, last);
+    else await pilotFinish(res.clientId);
+    router.replace({ pathname: '/study/local/[clientId]', params: { clientId: res.clientId } });
   };
 
-  /** Geste du dirigeant ; sa réponse remplace la séance affichée. */
-  const lead = async (action: () => Promise<StudySessionDetail>) => {
+  /** Geste du dirigeant ; en ligne d'abord (délai court), repli sur le téléphone (§7.5.4). */
+  const lead = async (kind: 'correction' | 'finish', last: string | null = null) => {
     if (busy) return;
     setBusy(true);
     try {
-      await persistNow(); // ses propres réponses partent avant le passage (D-ETU-06)
-      showDetail(await action());
-    } catch (e: any) {
-      notify(t('study.tile.title'), studyErrorMessage(e, t));
-      if (studyErrorCode(e) === 'STUDY_INVALID_TRANSITION') void refresh(true);
+      if (getNetworkSnapshot().online) {
+        try {
+          const fresh =
+            kind === 'correction'
+              ? await startStudyCorrection(sessionId, last, { timeout: DIRECT_WRITE_TIMEOUT_MS })
+              : await finishStudySession(sessionId, { timeout: DIRECT_WRITE_TIMEOUT_MS });
+          setDetail(fresh);
+          // Revue OFF-1 (JP 07/12) : l'accueil Bertoua lit l'état TÉLÉCHARGÉ — le relire tout de suite après un geste
+          // en ligne (sinon « Séance en cours » et « Commencer » restent périmés jusqu'à 10 min, RG-HL-34).
+          void runSync('manual');
+          return;
+        } catch (e: any) {
+          if (!isTransportFailure(e)) {
+            notify(t('study.tile.title'), studyErrorMessage(e, t));
+            if (studyErrorCode(e) === 'STUDY_INVALID_TRANSITION') void refresh(true);
+            return;
+          }
+        }
+      }
+      await continueOffline(kind, last);
     } finally {
       setBusy(false);
     }
   };
 
-  /** D-ETU-40 (JP 23/10) : le sélecteur « S'arrêter après la question » tient lieu de confirmation. */
-  const onToCorrection = () => setStopPicker(true);
-
   const onConfirmCorrection = (lastQuestionNumber: string | null) => {
-    setStopPicker(false);
-    void lead(() => startStudyCorrection(sessionId, lastQuestionNumber));
+    const who = stopPicker;
+    setStopPicker(null);
+    if (who === 'member') {
+      // D-HL-09 (JP 07/12) : sans réseau, le membre fixe lui-même la fin ; sa copie continue sur l'écran local.
+      if (!copy) return;
+      void startLocalCorrection(copy.clientId, lastQuestionNumber).then(() =>
+        router.push({ pathname: '/study/local/[clientId]', params: { clientId: copy.clientId } }),
+      );
+      return;
+    }
+    void lead('correction', lastQuestionNumber);
+  };
+
+  const onMemberCorrection = async () => {
+    const ok = await confirmDialog(
+      t('study.offline.memberStartCorrection'),
+      t('study.offline.memberStartCorrectionConfirm'),
+      t('study.offline.memberStartCorrection'),
+    );
+    if (ok) setStopPicker('member');
   };
 
   /**
-   * D-ETU-44 (JP 23/10) — « Envoyer ma copie » : les saisies partent d'abord (lot), puis l'envoi ;
-   * la séance relue montre la copie corrigée (réponses du manuel visibles désormais).
+   * D-ETU-44 (JP 23/10) — « Envoyer ma copie ». D-HL-10 (JP 07/12) : la demande s'écrit sur le téléphone et part
+   * avec les réponses à la prochaine synchronisation (jamais perdue hors ligne).
    */
   const onSubmitCatchUp = async (done: number, total: number) => {
-    if (busy) return;
+    if (busy || !copy) return;
     const ok = await confirmDialog(
       t('study.session.catchUpSubmitTitle'),
       t('study.session.catchUpSubmitConfirm', { done, total }),
       t('study.session.catchUpSubmit'),
     );
     if (!ok) return;
-    setBusy(true);
-    try {
-      await persistNow();
-      if (draftRef.current.pending.length > 0) {
-        // Lot pas encore reçu (hors ligne) : l'envoi attendrait une copie incomplète.
-        notify(t('study.tile.title'), t('study.session.catchUpNotSent'));
-        return;
-      }
-      await submitStudyCatchUp(sessionId);
-      catchUpRef.current = false;
-      try {
-        showDetail(await getStudySession(sessionId));
-      } catch {
-        void refresh(true);
-      }
-      notify(t('study.tile.title'), t('study.session.catchUpSent'));
-    } catch (e: any) {
-      notify(t('study.tile.title'), studyErrorMessage(e, t));
-      if (studyErrorCode(e) === 'STUDY_CATCH_UP_CLOSED') void refresh(true);
-    } finally {
-      setBusy(false);
-    }
+    await requestCatchUpSubmit(copy.clientId);
+    notify(t('study.tile.title'), net.online ? t('study.session.catchUpSent') : t('study.offline.waiting'));
   };
 
   const onFinish = async () => {
-    const left = detail?.pendingReviewCount ?? 0;
+    const left = view?.pendingReviewCount ?? 0;
     const ok = await confirmDialog(
       t('study.leader.finish'),
       left > 0 ? t('study.leader.finishConfirmLeft', { count: left }) : t('study.leader.finishConfirm'),
       t('study.leader.finish'),
     );
-    if (ok) void lead(() => finishStudySession(sessionId));
+    if (ok) void lead('finish');
   };
 
+  /** §7.10 : annuler une séance du serveur reste en ligne seulement. */
   const onCancel = async () => {
+    if (!getNetworkSnapshot().online) {
+      notify(t('offline.onlineOnly'), t('offline.onlineOnlyHint'));
+      return;
+    }
     const ok = await confirmDialog(t('study.leader.cancelTitle'), t('study.leader.cancelConfirm'), t('study.leader.cancel'), true);
     if (!ok || busy) return;
     setBusy(true);
     try {
       await cancelStudySession(sessionId);
-      purge();
+      if (copy) await discardLocalCopy(copy.clientId);
+      void runSync('manual'); // revue OFF-1 : l'état téléchargé ne doit plus montrer la séance annulée
       notify(t('study.tile.title'), t('study.leader.cancelled'));
       goBack();
     } catch (e: any) {
-      notify(t('study.tile.title'), studyErrorMessage(e, t));
+      notify(t('study.tile.title'), isTransportFailure(e) ? t('offline.onlineOnlyHint') : studyErrorMessage(e, t));
       if (studyErrorCode(e) === 'STUDY_SESSION_NOT_CANCELLABLE') void refresh(true);
     } finally {
       setBusy(false);
     }
   };
 
-  // Copie du serveur, recouverte par le brouillon (la saisie locale la plus récente gagne).
+  const questions = useMemo(() => view?.questions ?? [], [view]);
+
+  // Copie du serveur, recouverte par la copie locale (la saisie la plus récente gagne). Un avis posé sur le
+  // téléphone et pas encore accusé montre ses points calculés localement (RG-ETU-07, D-HL-03).
   const answers = useMemo(() => {
     const map: Record<string, StudyAnswerValue | undefined> = {};
-    for (const a of detail?.myCopy?.answers ?? []) map[a.questionId] = a;
-    for (const d of Object.values(draft.answers)) {
-      const server = map[d.questionId];
-      map[d.questionId] = isEmptyStudyAnswer(d)
-        ? { valueText: null, valueOptions: null, done: false }
-        : { ...server, valueText: d.valueText, valueOptions: d.valueOptions, done: !!d.done };
+    for (const a of view?.myCopy?.answers ?? []) map[a.questionId] = a;
+    if (copy) {
+      const byId = new Map(questions.map((q) => [q.id, q]));
+      for (const a of Object.values(copy.answers)) {
+        const server = map[a.questionId];
+        if (!isAnsweredValue(a)) {
+          map[a.questionId] = { valueText: null, valueOptions: null, done: false };
+          continue;
+        }
+        const next: StudyAnswerValue = { ...server, valueText: a.valueText, valueOptions: a.valueOptions, done: !!a.done };
+        const q = byId.get(a.questionId);
+        if (a.verdict && a.verdict !== server?.verdict && q) {
+          const pts = answerPoints(q, a);
+          next.verdict = a.verdict;
+          next.points = pts == null ? null : centsToPoints(pts);
+          next.adjusted = false;
+        }
+        map[a.questionId] = next;
+      }
     }
     return map;
-  }, [detail?.myCopy, draft.answers]);
+  }, [view?.myCopy, copy, questions]);
 
-  const questions = detail?.questions ?? [];
   const answerable = questions.filter(isAnswerable);
   const answeredCount = answerable.filter((q) => isStudyAnswered(q, answers[q.id])).length;
   const writtenLeft = questions.filter((q) => {
@@ -473,6 +554,10 @@ export default function StudySessionScreen() {
     return q.type === 'OUVERTE' && isStudyAnswered(q, a) && !a?.verdict && !a?.adjusted;
   }).length;
   const hasAnything = answeredCount > 0;
+  const hasLocalAnswers = !!copy && Object.keys(copy.answers).length > 0;
+  const saveLabel = hasLocalAnswers
+    ? isLocalSynced(copy) ? t('study.session.save.saved') : t('study.offline.savedLocally')
+    : null;
 
   const header = (
     <View style={styles.headerRow}>
@@ -482,18 +567,7 @@ export default function StudySessionScreen() {
     </View>
   );
 
-  if (loading && !detail) {
-    return (
-      <ScreenShell withTabBar={false}>
-        {header}
-        <View style={styles.loadingBox}>
-          <ActivityIndicator color={colors.moss} />
-        </View>
-      </ScreenShell>
-    );
-  }
-
-  if (gone || !detail) {
+  if (!view || gone) {
     return (
       <ScreenShell withTabBar={false}>
         {header}
@@ -503,30 +577,51 @@ export default function StudySessionScreen() {
             <Ionicons name="close-circle-outline" size={26} color={colors.ink3} />
             <Text style={styles.emptyText}>{t('study.session.gone')}</Text>
           </Card>
+        ) : loading && net.online ? (
+          // Premier essai réseau seulement, borné par READ_TIMEOUT_MS (RG-HL-30) : jamais de spinner sans fin.
+          <View style={styles.loadingBox}>
+            <ActivityIndicator color={colors.moss} />
+          </View>
         ) : (
-          // Hors ligne sans séance gardée (jamais ouverte sur ce téléphone) : on le dit, le
-          // rafraîchissement ≈ 5 s affichera la séance au retour du réseau.
           <ErrorBanner
-            message={loadError ?? (offline ? t('study.session.offline') : t('study.errors.generic'))}
-            onRetry={() => void refresh(true)}
+            message={loadError ?? t('study.session.offline')}
+            onRetry={() => {
+              setLoading(true);
+              void refresh(true);
+            }}
           />
         )}
       </ScreenShell>
     );
   }
 
-  const s = detail.session;
+  const s = view.session;
   const lessonTitle = s.lessonTitle
     ? t('study.lessonTitled', { number: s.lessonNumber, title: s.lessonTitle })
     : t('study.lesson', { number: s.lessonNumber });
-  const myCopy = detail.myCopy;
+  const myCopy = view.myCopy;
   // D-ETU-38 (JP 23/10) : « Leçon 1 · questions 1 à 20 ».
   const range = studyRangeOf(s, questions);
-  const catchUp = isCatchUpWriting(detail);
   // D-ETU-44 (JP 23/10) : copie de rattrapage envoyée, réponses écrites en attente de l'avis du dirigeant.
-  // D-ETU-47 : `submittedAt` n'est posé que par l'envoi d'un rattrapage — copie reportée comprise,
-  // quelle que soit la source que le serveur lui laisse.
   const catchUpAwaitingReview = !!myCopy?.submittedAt && writtenLeft > 0;
+  // D-HL-09 (JP 07/12) : le membre est passé lui-même à la correction (sans réseau) — sa copie continue en local.
+  const localAhead = !!copy && !view.leader && s.status === 'REPONSES_OUVERTES' && copy.phase !== 'ANSWERING';
+  const catchUpWaiting = !!copy?.submitRequested && isCatchUpWriting(view);
+  // D-HL-03 (JP 07/12) : séance terminée sans copie reçue du serveur — note provisoire de la copie locale.
+  const provisional =
+    s.status === 'TERMINEE' && !myCopy && copy?.lesson && hasLocalAnswers
+      ? provisionalScore(
+          copy.lesson.questions,
+          {
+            first:
+              orderOfTopNumber(copy.lesson.questions, copy.firstQuestionNumber) ??
+              copy.lesson.questions.find((q) => !q.parentId)?.orderIndex ??
+              0,
+            last: orderOfTopNumber(copy.lesson.questions, copy.lastQuestionNumber ?? s.lastQuestionNumber ?? null),
+          },
+          copy.answers,
+        )
+      : null;
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
@@ -534,7 +629,7 @@ export default function StudySessionScreen() {
         {header}
         <Text style={styles.kicker}>{[s.moduleCode, s.moduleName].filter(Boolean).join(' · ')}</Text>
         <Text style={styles.title}>{lessonTitle}</Text>
-        {!!detail.lessonPortion && <Text style={styles.subtitle}>{detail.lessonPortion}</Text>}
+        {!!view.lessonPortion && <Text style={styles.subtitle}>{view.lessonPortion}</Text>}
         {!!range && (
           <Text style={styles.range}>
             {[t('study.lesson', { number: s.lessonNumber }), t('study.range', range)].join(' · ')}
@@ -555,50 +650,66 @@ export default function StudySessionScreen() {
             <Text style={styles.offlineText}>{t('study.historicalBanner')}</Text>
           </View>
         )}
-        {offline && (
+        {!net.online && (
           <View style={styles.offline}>
             <Ionicons name="cloud-offline-outline" size={16} color={colors.earthDeep} />
             <Text style={styles.offlineText}>
-              {draft.pending.length ? t('study.session.offlinePending') : t('study.session.offline')}
+              {hasLocalAnswers && !isLocalSynced(copy) ? t('study.session.offlinePending') : t('study.session.offline')}
             </Text>
           </View>
         )}
         {!!loadError && <ErrorBanner message={loadError} onRetry={() => void refresh(true)} />}
-        {!!sendError && <ErrorBanner message={sendError} />}
-        {ignoredCount > 0 && (
-          <ErrorBanner message={t('study.session.ignored', { count: ignoredCount })} />
+        {writeFailed ? <ErrorBanner message={t('errors.saveFailed')} /> : null}
+        {(copy?.server?.ignoredQuestionIds.length ?? 0) > 0 && (
+          <ErrorBanner message={t('study.session.ignored', { count: copy!.server!.ignoredQuestionIds.length })} />
         )}
 
-        {detail.leader && (
+        {view.leader && (
           <LeaderPanel
-            detail={detail}
+            detail={view}
             busy={busy}
             showKey={showKey}
             onToggleKey={() => setShowKey((v) => !v)}
-            onToCorrection={onToCorrection}
+            onToCorrection={() => setStopPicker('leader')}
             onCancel={onCancel}
             onFinish={onFinish}
           />
         )}
-        {detail.leader && stopPicker && (
+        {!!stopPicker && (
           <StopAfterSheet
             questions={questions}
-            onClose={() => setStopPicker(false)}
+            hint={stopPicker === 'member' ? t('study.offline.stopAfter') : undefined}
+            onClose={() => setStopPicker(null)}
             onConfirm={onConfirmCorrection}
           />
         )}
 
-        {s.status === 'REPONSES_OUVERTES' && (
+        {s.status === 'REPONSES_OUVERTES' && localAhead && copy && (
+          <Card variant="tinted" style={styles.notice}>
+            <Ionicons name="swap-horizontal" size={20} color={colors.moss} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.noticeText}>{t('study.offline.answersFrozen')}</Text>
+              <Text
+                style={styles.link}
+                onPress={() => router.push({ pathname: '/study/local/[clientId]', params: { clientId: copy.clientId } })}
+              >
+                {t('study.home.correct')}
+              </Text>
+            </View>
+          </Card>
+        )}
+
+        {s.status === 'REPONSES_OUVERTES' && !localAhead && (
           <>
-            {detail.participant ? (
+            {view.participant ? (
               <View style={styles.counter}>
                 <Text style={styles.counterText}>
                   {t('study.session.answered', { done: answeredCount, total: answerable.length })}
                 </Text>
-                {saveState !== 'idle' && (
-                  <Text style={[styles.counterText, saveState === 'failed' && { color: colors.clay }]}>
+                {!!saveLabel && (
+                  <Text style={styles.counterText}>
                     {' · '}
-                    {t(`study.session.save.${saveState}`)}
+                    {saveLabel}
                   </Text>
                 )}
               </View>
@@ -609,16 +720,27 @@ export default function StudySessionScreen() {
               questions={questions}
               answers={answers}
               mode="answer"
-              showKey={detail.leader && showKey}
-              disabled={!detail.participant}
+              showKey={view.leader && showKey}
+              disabled={!view.participant || !copy}
               onAnswer={onAnswer}
             />
+            {/* D-HL-09 (JP 07/12) : sans réseau, le membre suit l'annonce de son dirigeant et passe lui-même à la correction. */}
+            {view.participant && !view.leader && !net.online && copy?.phase === 'ANSWERING' && (
+              <Button
+                label={t('study.offline.memberStartCorrection')}
+                onPress={() => void onMemberCorrection()}
+                fullWidth
+                height={50}
+                style={{ marginTop: 18 }}
+                iconLeft={<Ionicons name="swap-horizontal" size={18} color={colors.white} />}
+              />
+            )}
           </>
         )}
 
         {s.status === 'CORRECTION' && (
           <>
-            {detail.participant && hasAnything ? (
+            {view.participant && hasAnything ? (
               <>
                 <Card variant="tinted" style={styles.notice}>
                   <Ionicons name="swap-horizontal" size={20} color={colors.moss} />
@@ -629,20 +751,13 @@ export default function StudySessionScreen() {
                     ? t('study.session.writtenLeft', { count: writtenLeft })
                     : t('study.session.writtenDone')}
                 </Text>
-                <StudyQuestionList
-                  questions={questions}
-                  answers={answers}
-                  mode="review"
-                  maskPersonal
-                  busyQuestionId={reviewing}
-                  onReview={onReview}
-                />
+                <StudyQuestionList questions={questions} answers={answers} mode="review" maskPersonal onReview={onReview} />
               </>
             ) : (
               <Card variant="paper2" style={styles.empty}>
                 <Ionicons name="hourglass-outline" size={26} color={colors.ink3} />
                 <Text style={styles.emptyText}>
-                  {detail.participant ? t('study.session.noAnswerCorrection') : t('study.session.readerHint')}
+                  {view.participant ? t('study.session.noAnswerCorrection') : t('study.session.readerHint')}
                 </Text>
               </Card>
             )}
@@ -660,19 +775,19 @@ export default function StudySessionScreen() {
               <Text style={styles.counterText}>
                 {t('study.session.answered', { done: answeredCount, total: answerable.length })}
               </Text>
-              {saveState !== 'idle' && (
-                <Text style={[styles.counterText, saveState === 'failed' && { color: colors.clay }]}>
+              {!!saveLabel && (
+                <Text style={styles.counterText}>
                   {' · '}
-                  {t(`study.session.save.${saveState}`)}
+                  {saveLabel}
                 </Text>
               )}
             </View>
-            <StudyQuestionList questions={questions} answers={answers} mode="answer" onAnswer={onAnswer} />
+            <StudyQuestionList questions={questions} answers={answers} mode="answer" disabled={!copy} onAnswer={onAnswer} />
             <Button
               label={t('study.session.catchUpSubmit')}
               onPress={() => void onSubmitCatchUp(answeredCount, answerable.length)}
               loading={busy}
-              disabled={!hasAnything}
+              disabled={!hasAnything || !copy}
               fullWidth
               height={50}
               style={{ marginTop: 18 }}
@@ -681,15 +796,32 @@ export default function StudySessionScreen() {
           </>
         )}
 
-        {s.status === 'TERMINEE' && !catchUp && (
+        {catchUpWaiting && (
+          <Card variant="paper2" style={styles.empty}>
+            <Ionicons name="cloud-upload-outline" size={26} color={colors.ink3} />
+            <Text style={styles.emptyText}>{t('study.offline.waiting')}</Text>
+          </Card>
+        )}
+
+        {s.status === 'TERMINEE' && !catchUp && !catchUpWaiting && (
           <>
-            {detail.participant && (
+            {view.participant && (
               <Card style={styles.scoreCard}>
                 <Label style={{ color: colors.mossSoft }}>{t('study.session.myScore')}</Label>
                 {myCopy ? (
                   <Text style={styles.scoreBig}>
                     {t('study.score', { score: fmtPoints(myCopy.score, language), max: fmtPoints(myCopy.maxScore, language) })}
                   </Text>
+                ) : provisional ? (
+                  <>
+                    <Text style={styles.scoreMid}>
+                      {t('study.offline.provisional', {
+                        score: fmtPoints(centsToPoints(provisional.score), language),
+                        max: fmtPoints(centsToPoints(provisional.maxScore), language),
+                      })}
+                    </Text>
+                    <Text style={styles.leaderHint}>{t('study.offline.provisionalHint')}</Text>
+                  </>
                 ) : (
                   <Text style={styles.scoreEmpty}>{t('study.session.noCopy')}</Text>
                 )}
@@ -706,12 +838,12 @@ export default function StudySessionScreen() {
               </Card>
             )}
             {/* D-ETU-36 (JP 23/10) : actions des membres, montrées à tous une fois la séance terminée. */}
-            {(detail.memberActions ?? []).some((a) => a && a.trim()) && (
+            {(view.memberActions ?? []).some((a) => a && a.trim()) && (
               <Card variant="tinted" style={styles.actionsCard}>
-                <StudyMemberActions actions={detail.memberActions} />
+                <StudyMemberActions actions={view.memberActions} />
               </Card>
             )}
-            {myCopy && (
+            {(myCopy || provisional) && (
               <View style={{ marginTop: 16 }}>
                 <StudyQuestionList questions={questions} answers={answers} mode="read" maskPersonal />
               </View>
@@ -730,10 +862,13 @@ export default function StudySessionScreen() {
  */
 function StopAfterSheet({
   questions,
+  hint,
   onClose,
   onConfirm,
 }: {
   questions: StudyQuestionView[];
+  /** D-HL-09 (JP 07/12) : libellé du membre hors ligne (« Jusqu'à quelle question la séance est-elle allée ? »). */
+  hint?: string;
   onClose: () => void;
   onConfirm: (lastQuestionNumber: string | null) => void;
 }) {
@@ -747,7 +882,7 @@ function StopAfterSheet({
       <View style={styles.backdrop}>
         <View style={styles.modalCard}>
           <Text style={styles.modalTitle}>{t('study.leader.toCorrection')}</Text>
-          <Text style={styles.modalHint}>{t('study.leader.stopAfter')}</Text>
+          <Text style={styles.modalHint}>{hint ?? t('study.leader.stopAfter')}</Text>
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.stopList}>
             {top.map((q) => {
               const selected = q.number === pick;
@@ -955,6 +1090,7 @@ const styles = StyleSheet.create({
   link: { fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '600', color: colors.moss },
   scoreCard: { marginTop: 16, paddingHorizontal: 20, paddingVertical: 20, alignItems: 'flex-start' },
   scoreBig: { marginTop: 6, fontFamily: fonts.serif, fontSize: 44, color: colors.moss, letterSpacing: -0.6 },
+  scoreMid: { marginTop: 6, fontFamily: fonts.serif, fontSize: 24, color: colors.moss, letterSpacing: -0.3 },
   scoreEmpty: { marginTop: 8, fontFamily: fonts.serif, fontStyle: 'italic', fontSize: 16, color: colors.ink3 },
   range: { marginTop: 6, fontFamily: fonts.mono, fontSize: 12, color: colors.moss, letterSpacing: 0.4 },
   backdrop: { flex: 1, backgroundColor: colors.mossDeep + 'B3', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 48 },

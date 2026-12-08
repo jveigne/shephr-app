@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, RefreshControl, ActivityIndicator } from 'react-native';
-import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenShell from '@/components/ScreenShell';
@@ -30,9 +29,26 @@ import {
 } from '@/utils/assemblyJournal';
 import { treeUnitIds } from '@/utils/assemblyHierarchyStats';
 import { fetchLeaderHierarchy, type LeaderHierarchyNode, type LeaderHierarchyResponse } from '@/services/leadersApi';
-import { ENTITLEMENT_HIERARCHIE_SUIVI, getPersonalEntitlements } from '@/services/entitlementsApi';
+import {
+  ENTITLEMENT_HIERARCHIE_SUIVI,
+  getPersonalEntitlements,
+  type PersonalEntitlements,
+} from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { listTeachingCourses, type TeachingCourseSummary } from '@/services/assemblyApi';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useNetworkStatus } from '@/services/offline/network';
+import { TEACHING_COURSES, TEACHING_COURSES_MAX_AGE } from '@/services/offline/teachingLocal';
+import {
+  applyPersonalEntitlements,
+  LEAD_AGE_MID,
+  LEAD_AGE_SHORT,
+  LEAD_HIER_PERSONAL,
+  LEAD_HIER_TREE,
+  useLeadLocks,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /**
  * Page 3 de la Hiérarchie, « Vie de mon leadership » — D-HIE-01 / D-HIE-09 / D-HIE-10 (JP 28/10).
@@ -55,8 +71,14 @@ import { listTeachingCourses, type TeachingCourseSummary } from '@/services/asse
  *
  * <p>D-FIN-03 (JP 06/11) : bloc « Avancement dans les enseignements », membres nommés de la chaîne, assemblée dirigée comprise.
  * Avancement CUMULÉ : le sélecteur de période ne s'y applique pas. Sans module à tester : un ministère le voit s'il a du contenu.
+ *
+ * <p>D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — droit (`lead.hier.personal` + mémoire `lead.locks`),
+ * arbre (`lead.hier.tree`), cours (`teaching.courses`, lu sous son nom exact) et blocs de la période affichée s'ils sont
+ * gardés. Un verrou mémorisé s'affiche hors ligne, JAMAIS un contenu gardé ; sans droit connu et sans réseau, « Vos
+ * droits n'ont pas encore été vérifiés… » — fin du repli « inconnu → ouvert » quand le réseau manque. L'export PDF
+ * reste en ligne.
  */
-type Access = 'unknown' | 'open' | 'locked';
+type Access = 'unknown' | 'open' | 'locked' | 'offlineUnknown';
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -78,57 +100,62 @@ export default function HierarchyLifeScreen() {
   const { t } = useLanguage();
   const { isLeader, hasAssembly, hasEvents, hasStudy } = useAuth();
   const th = (k: string, o?: Record<string, unknown>) => t(`hierarchy.life.${k}`, o);
+  const { online } = useNetworkStatus();
 
-  const [access, setAccess] = useState<Access>('unknown');
-  const [tree, setTree] = useState<LeaderHierarchyResponse | null>(null);
-  const [treeError, setTreeError] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [period, setPeriod] = useState<Period>(() => currentPeriod('month'));
-  const [courses, setCourses] = useState<TeachingCourseSummary[]>([]);
+  // 403 HIERARCHIE_SUIVI d'un bloc pendant cette visite (la mémoire `lead.locks` le garde aussi, au-delà).
+  const [deniedKey, setDeniedKey] = useState<number | null>(null);
   const { from, to } = periodRange(period);
 
-  const checkAccess = useCallback(async () => {
-    try {
-      const personal = await getPersonalEntitlements();
-      setAccess(personal.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ? 'open' : 'locked');
-    } catch {
-      // Panne : les routes de statistiques tranchent — un 403 HIERARCHIE_SUIVI ramène le verrou.
-      setAccess((prev) => (prev === 'unknown' ? 'open' : prev));
-    }
-  }, []);
-  useFocusEffect(
-    useCallback(() => {
-      void checkAccess();
-    }, [checkAccess]),
+  // Droit relu à chaque focus (avec du réseau) ; seul un 200 pose ou lève le verrou mémorisé (D-HL-38).
+  const personalRes = useLeadResource<PersonalEntitlements>(
+    LEAD_HIER_PERSONAL,
+    ({ timeout }) => getPersonalEntitlements({ timeout }),
+    { maxAgeMs: LEAD_AGE_SHORT, onFetched: (owner, p) => applyPersonalEntitlements(owner, p.codes) },
   );
-
-  const loadTree = useCallback(async () => {
-    try {
-      setTree(await fetchLeaderHierarchy());
-      setTreeError(false);
-    } catch {
-      setTreeError(true);
-    }
-  }, []);
-  useEffect(() => {
-    void loadTree();
-  }, [loadTree]);
-
+  const locks = useLeadLocks();
+  const treeRes = useLeadResource<LeaderHierarchyResponse>(
+    LEAD_HIER_TREE,
+    ({ timeout }) => fetchLeaderHierarchy({ timeout }),
+    { maxAgeMs: LEAD_AGE_MID, revalidateOnFocus: false },
+  );
+  const tree = treeRes.data;
+  const treeError = !tree && !!treeRes.error && online;
+  const treeLine = useLeadOfflineLine(treeRes);
   // Une panne garde la liste déjà connue ; un compte sans cours n'a simplement pas de bloc.
-  const loadCourses = useCallback(async () => {
-    await listTeachingCourses().then(setCourses, () => undefined);
-  }, []);
-  useEffect(() => {
-    void loadCourses();
-  }, [loadCourses]);
+  const coursesRes = useOfflineResource<TeachingCourseSummary[]>(
+    TEACHING_COURSES,
+    () => listTeachingCourses(),
+    { maxAgeMs: TEACHING_COURSES_MAX_AGE, revalidateOnFocus: false },
+  );
+  const courses = useMemo(() => (Array.isArray(coursesRes.data) ? coursesRes.data : []), [coursesRes.data]);
 
-  const lock = useCallback(() => setAccess('locked'), []);
+  const lockedNow = deniedKey !== null && deniedKey === refreshKey;
+  const known = personalRes.data
+    ? personalRes.data.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ? 'open' : 'locked'
+    : null;
+  const access: Access =
+    locks === null
+      ? 'unknown'
+      : locks.caleb || lockedNow
+        ? 'locked'
+        : known
+          ? known
+          : !online
+            ? 'offlineUnknown'
+            : personalRes.error
+              ? 'open' // Panne en ligne : les routes de statistiques tranchent — un 403 HIERARCHIE_SUIVI ramène le verrou.
+              : 'unknown';
+
+  const lock = () => setDeniedKey(refreshKey);
   // D-ESS-01 (JP 30/11) : année offerte activée depuis le verrou → droit relu et blocs rechargés
   // (`refreshKey`), sans relancer l'app.
+  const refreshPersonal = personalRes.refresh;
   useEntitlementsChanged(() => {
     setRefreshKey((k) => k + 1);
-    void checkAccess();
+    void refreshPersonal();
   });
   const open = access === 'open';
   const assemblyEnabled = open && isLeader && hasAssembly;
@@ -139,7 +166,7 @@ export default function HierarchyLifeScreen() {
     setRefreshing(true);
     setRefreshKey((k) => k + 1);
     try {
-      await Promise.all([checkAccess(), loadTree(), loadCourses()]);
+      await Promise.all([personalRes.refresh(), treeRes.refresh(), coursesRes.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -178,6 +205,9 @@ export default function HierarchyLifeScreen() {
       ) : locked ? (
         // Verrou UNIQUE (D-HIE-01) — texte neutre inchangé (D-OFF-09), « En savoir plus » (D-OFF-11).
         <FeatureLock offer="caleb" body={t('hierarchy.lock.notActivated')} />
+      ) : access === 'offlineUnknown' ? (
+        // D-HL-38 (JP 08/12) : hors ligne, sans droit connu, ni blocs ni verrou.
+        <Text style={styles.empty}>{t('offline.lead.rightUnknown')}</Text>
       ) : !anyBlock && courses.length === 0 ? (
         <Text style={styles.empty}>{th('noModule')}</Text>
       ) : (
@@ -222,6 +252,7 @@ export default function HierarchyLifeScreen() {
           )}
 
           {treeError && <Text style={styles.empty}>{t('hierarchy.loadError')}</Text>}
+          {!!treeLine && <Text style={styles.savedAt}>{treeLine}</Text>}
 
           {assemblyEnabled && roots.length > 0 && <AssemblyStatsBlock asm={asm} roots={roots} />}
 
@@ -276,10 +307,13 @@ export default function HierarchyLifeScreen() {
               height={44}
               onPress={() => asm.generateJournal('all', t('assemblyLife.hierarchy.scopeAll'), unitIds)}
               loading={asm.generating === 'all'}
-              disabled={meetingTotal === 0 || (asm.generating !== null && asm.generating !== 'all')}
+              disabled={!online || meetingTotal === 0 || (asm.generating !== null && asm.generating !== 'all')}
               style={{ marginTop: 14 }}
               iconLeft={<Ionicons name="document-text-outline" size={16} color={colors.moss} />}
             />
+          )}
+          {assemblyEnabled && asm.statsById && unitIds.length > 0 && !online && (
+            <Text style={styles.meta}>{t('offline.onlineOnly')}</Text>
           )}
 
           {/* D-FIN-03 (JP 06/11) : hors du sélecteur de période, l'avancement est cumulé. */}
@@ -319,4 +353,5 @@ const styles = StyleSheet.create({
   unitName: { fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '600', color: colors.earthDeep },
   meta: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 2 },
   empty: { fontFamily: fonts.serif, fontStyle: 'italic', color: colors.ink3, textAlign: 'center', paddingVertical: 20 },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 8 },
 });

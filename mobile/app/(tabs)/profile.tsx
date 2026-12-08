@@ -13,6 +13,7 @@ import { canManageStructure, deleteMyAccount, roleLabel } from '@/services/authA
 import { useLanguage } from '@/contexts/LanguageContext';
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { contactMailto, contactWhatsapp, useContactSettings } from '@/services/contactApi';
+import { pendingWritesCount } from '@/services/offline/session';
 
 export default function ProfileScreen() {
   const { me, isLeader, logout } = useAuth();
@@ -36,16 +37,21 @@ export default function ProfileScreen() {
     router.replace('/(auth)/login');
   };
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
+    // D-HL-12 (JP 07/12) : des écritures encore sur le téléphone ? Le message le dit, chiffré : elles partiront à la
+    // prochaine connexion de CE compte, et seront perdues si un autre compte se connecte. Les boutons ne changent pas.
+    const pending = me?.id ? await pendingWritesCount(me.id) : 0;
+    const message =
+      pending > 0 ? t('offline.logout.pendingWarning', { count: pending }) : t('profile.logoutConfirm');
     // react-native-web ne supporte pas les boutons d'Alert.alert → le onPress ne se
     // déclenche jamais. On bascule sur window.confirm sur le web, Alert sur natif.
     if (Platform.OS === 'web') {
       const ok =
-        typeof window === 'undefined' || window.confirm(t('profile.logoutConfirm'));
+        typeof window === 'undefined' || window.confirm(message);
       if (ok) void doLogout();
       return;
     }
-    Alert.alert(t('common.appName'), t('profile.logoutConfirm'), [
+    Alert.alert(t('common.appName'), message, [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('profile.logout'), style: 'destructive', onPress: () => void doLogout() },
     ]);
@@ -224,7 +230,7 @@ export default function ProfileScreen() {
       </Card>
 
       <Card style={styles.logoutCard}>
-        <Pressable onPress={confirmLogout} style={styles.logout}>
+        <Pressable onPress={() => void confirmLogout()} style={styles.logout}>
           <Ionicons name="log-out-outline" size={18} color={colors.moss} />
           <Text style={styles.logoutText}>{t('profile.logout')}</Text>
         </Pressable>

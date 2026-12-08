@@ -257,3 +257,76 @@ export function isCurrentOrLater(p: Period): boolean {
   if (p.mode === 'year') return p.year >= Number(today.slice(0, 4));
   return true;
 }
+
+// ---------------- Gestes en attente d'envoi (D-HL-19, JP 07/12, lot OFF-2) ----------------
+
+/** Geste mis en file sur un évènement connu du serveur (miroir de `LocalEventOp`, sans dépendance au socle). */
+export interface PendingEventOp {
+  op: 'update' | 'done' | 'cancel' | 'delete';
+  body: (Partial<EventResponse> & { scopeLevel?: EventResponse['scopeLevel']; scopeId?: string }) | null;
+}
+
+/**
+ * D-HL-19 (JP 07/12, contrat 07_12_2026/04 §5.4) — état AFFICHÉ d'un évènement : celui du serveur (cache), sur lequel
+ * on superpose, dans l'ordre de saisie, les gestes encore en attente d'envoi (refusés exclus par l'appelant). Les
+ * DROITS (`canEdit`, `canFlag`) restent ceux du serveur : rien n'est recalculé. Les libellés (type, nœud) d'une
+ * modification sont pris dans le catalogue en cache ; inconnus, ceux du serveur restent.
+ */
+export function overlayEvent(
+  event: EventResponse,
+  ops: readonly PendingEventOp[],
+  catalog: { types: EventTypeDto[]; scopes: { level: string; id: string; name: string }[] },
+): { event: EventResponse; deleted: boolean } {
+  let e: EventResponse = event;
+  let deleted = false;
+  for (const o of ops) {
+    if (o.op === 'delete') {
+      deleted = true;
+    } else if (o.op === 'cancel') {
+      e = { ...e, status: 'CANCELLED' };
+    } else if (o.op === 'done' && o.body) {
+      const b = o.body;
+      const pick = <K extends keyof EventResponse>(k: K): EventResponse[K] =>
+        k in b && b[k] !== undefined ? ((k === 'note' || k === 'preacher') && b[k] === '' ? null : b[k]) as EventResponse[K] : e[k];
+      e = {
+        ...e,
+        status: 'DONE',
+        participants: pick('participants'),
+        guests: pick('guests'),
+        conversions: pick('conversions'),
+        restorations: pick('restorations'),
+        baptisms: pick('baptisms'),
+        preacher: pick('preacher'),
+        note: pick('note'),
+      };
+      e = { ...e, counted: e.evangelism };
+    } else if (o.op === 'update' && o.body) {
+      const b = o.body;
+      const type = b.typeId ? catalog.types.find((ty) => ty.id === b.typeId) : undefined;
+      const scope =
+        b.scopeLevel && b.scopeId ? catalog.scopes.find((s) => s.level === b.scopeLevel && s.id === b.scopeId) : undefined;
+      e = {
+        ...e,
+        typeId: b.typeId ?? e.typeId,
+        ...(type ? { typeCode: type.code, typeName: type.name, typeNameEn: type.nameEn, evangelism: type.evangelism } : {}),
+        eventDate: b.eventDate ?? e.eventDate,
+        customLabel: b.customLabel ?? null,
+        endDate: b.endDate ?? null,
+        ...(b.scopeLevel && b.scopeId
+          ? { scopeLevel: b.scopeLevel, scopeId: b.scopeId, scopeName: scope?.name ?? e.scopeName }
+          : {}),
+        title: b.title ?? null,
+        place: b.place ?? null,
+        participants: b.participants ?? null,
+        guests: b.guests ?? null,
+        conversions: b.conversions ?? null,
+        restorations: b.restorations ?? null,
+        baptisms: b.baptisms ?? null,
+        preacher: b.preacher ?? null,
+        note: b.note ?? null,
+      };
+      if (e.status === 'DONE') e = { ...e, counted: e.evangelism };
+    }
+  }
+  return { event: e, deleted };
+}

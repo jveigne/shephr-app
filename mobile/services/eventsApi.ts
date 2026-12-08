@@ -350,15 +350,18 @@ export const EVENT_ERROR_CODES = [
 
 const BASE = '/api/church/events';
 
+/** Délai d'une lecture (revalidation en arrière-plan, RG-HL-40). */
+type ReadConfig = Pick<AxiosRequestConfig, 'timeout'>;
+
 /** Types actifs du ministère, triés `orderIndex` puis nom. `[]` : aucun type configuré. */
-export async function listEventTypes(): Promise<EventTypeDto[]> {
-  const { data } = await apiClient.get<EventTypeDto[]>(`${BASE}/types`);
+export async function listEventTypes(config?: ReadConfig): Promise<EventTypeDto[]> {
+  const { data } = await apiClient.get<EventTypeDto[]>(`${BASE}/types`, config);
   return data;
 }
 
 /** Où je peux déclarer / programmer, et le nœud par défaut (RG-EVT-02). */
-export async function getMyEventScopes(): Promise<EventScopesResponse> {
-  const { data } = await apiClient.get<EventScopesResponse>(`${BASE}/me/scopes`);
+export async function getMyEventScopes(config?: ReadConfig): Promise<EventScopesResponse> {
+  const { data } = await apiClient.get<EventScopesResponse>(`${BASE}/me/scopes`, config);
   return data;
 }
 
@@ -381,26 +384,29 @@ export async function createEvent(
  * « Mes actions ». `month` = mois LOCAL 'yyyy-MM' (le défaut serveur est le mois UTC, §1.4 du
  * contrat). `size` plafonné à 100 côté serveur.
  */
-export async function getMyEvents(month: string, page = 0, size = 20): Promise<MyEventsResponse> {
+export async function getMyEvents(month: string, page = 0, size = 20, config?: ReadConfig): Promise<MyEventsResponse> {
   const { data } = await apiClient.get<MyEventsResponse>(`${BASE}/me`, {
+    ...config,
     params: { month, page, size },
   });
   return data;
 }
 
 // ---------------- Lot E7 — agenda, détail, clôture, statistiques ----------------
-// Hors file hors-ligne (plan §6.3) : modifier, clôturer, annuler, « à vérifier » et supprimer
-// exigent le réseau ; une erreur se dit à l'écran, rien n'est rejoué en arrière-plan.
+// D-HL-19 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5) : programmer, modifier, marquer réalisé, annuler et
+// supprimer passent désormais par le magasin local et la file générique (`services/offline/events`, qui appelle ces
+// routes avec le jeton épinglé). « À vérifier » reste EN LIGNE seulement. Les lectures acceptent un délai (`timeout`)
+// pour la revalidation « local d'abord » (`useOfflineResource`).
 
 /** Agenda / liste d'un nœud et de son sous-arbre (+ ancêtres par défaut), paginé (`size` ≤ 100). */
-export async function listEvents(params: EventListParams): Promise<Page<EventResponse>> {
-  const { data } = await apiClient.get<Page<EventResponse>>(BASE, { params });
+export async function listEvents(params: EventListParams, config?: ReadConfig): Promise<Page<EventResponse>> {
+  const { data } = await apiClient.get<Page<EventResponse>>(BASE, { ...config, params });
   return data;
 }
 
 /** Détail + flags `canEdit` / `canFlag`. 404 si inconnu OU supprimé. */
-export async function getEvent(id: string): Promise<EventResponse> {
-  const { data } = await apiClient.get<EventResponse>(`${BASE}/${id}`);
+export async function getEvent(id: string, config?: ReadConfig): Promise<EventResponse> {
+  const { data } = await apiClient.get<EventResponse>(`${BASE}/${id}`, config);
   return data;
 }
 
@@ -441,13 +447,16 @@ export async function deleteEvent(id: string): Promise<void> {
  * assemblée) relève de l'offre Néhémie — `childrenLocked`, ou 403 `MODULE_ACCESS_DENIED` /
  * `EVENEMENTS_SUIVI` (`cityEventsAccessDenied`).
  */
-export async function getEventStats(params: {
-  from: string;
-  to: string;
-  scopeLevel?: OrgLevel;
-  scopeId?: string;
-}): Promise<EventStatsResponse> {
-  const { data } = await apiClient.get<EventStatsResponse>(`${BASE}/stats`, { params });
+export async function getEventStats(
+  params: {
+    from: string;
+    to: string;
+    scopeLevel?: OrgLevel;
+    scopeId?: string;
+  },
+  config?: ReadConfig,
+): Promise<EventStatsResponse> {
+  const { data } = await apiClient.get<EventStatsResponse>(`${BASE}/stats`, { ...config, params });
   return data;
 }
 
@@ -500,8 +509,11 @@ export async function getEventHierarchyStats(
   from: string,
   to: string,
   unitIds?: string[],
+  config?: AxiosRequestConfig,
 ): Promise<EventHierarchyStats> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
   const { data } = await apiClient.get<EventHierarchyStats>(`${BASE}/hierarchy/stats`, {
+    ...config,
     params: { from, to, ...(unitIds && unitIds.length > 0 ? { unitIds } : {}) },
     paramsSerializer: { indexes: null },
   });

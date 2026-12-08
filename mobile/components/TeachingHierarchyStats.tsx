@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Card from '@/components/Card';
@@ -14,6 +14,8 @@ import {
   type TeachingHierarchyUnit,
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { getNetworkSnapshot } from '@/services/offline/network';
+import { LEAD_AGE_MID, leadStats, useLeadOfflineLine, useLeadResource } from '@/services/offline/leadCache';
 
 /**
  * « Avancement dans les enseignements » — D-FIN-03 (JP 06/11), offre Caleb (code personnel HIERARCHIE_SUIVI), page 3 « Vie de
@@ -25,6 +27,9 @@ import { hierarchyAccessDenied } from '@/services/entitlementsApi';
  *
  * <p>Un 403 `MODULE_ACCESS_DENIED` / HIERARCHIE_SUIVI appelle `onDenied` (verrou UNIQUE de la page, jamais un toast).
  * Pas de react-query : useState + useEffect, rechargé par `refreshKey` et par l'enseignement choisi.
+ *
+ * <p>D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6) : avancement gardé à l'ouverture (`lead.stats.*`, index LRU), affiché
+ * d'abord depuis le téléphone ; un 403 HIERARCHIE_SUIVI pose le verrou Caleb mémorisé.
  */
 export default function TeachingHierarchyStatsBlock({
   courses,
@@ -38,31 +43,28 @@ export default function TeachingHierarchyStatsBlock({
   const { t } = useLanguage();
   const [chosen, setChosen] = useState<string | null>(null);
   const courseId = courses.some((c) => c.id === chosen) ? (chosen as string) : courses[0].id;
-  const [loaded, setLoaded] = useState<{ courseId: string; data: TeachingHierarchyProgress } | null>(null);
-  const [error, setError] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-
+  const res = useLeadResource<TeachingHierarchyProgress>(
+    leadStats('teach', { courseId: courseId.toLowerCase() }),
+    ({ timeout }) => getTeachingHierarchy(courseId, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'caleb' }, revalidateOnFocus: false },
+  );
+  const { refresh } = res;
+  const retry = () => {
+    if (getNetworkSnapshot().netOnline) void refresh();
+  };
+  const firstKey = useRef(refreshKey);
   useEffect(() => {
-    let active = true;
-    getTeachingHierarchy(courseId)
-      .then((data) => {
-        if (!active) return;
-        setLoaded({ courseId, data });
-        setError(false);
-      })
-      .catch((e) => {
-        if (!active) return;
-        if (hierarchyAccessDenied(e)) onDenied();
-        else setError(true);
-      });
-    return () => {
-      active = false;
-    };
-    // `onDenied` change à chaque rendu : l'enseignement et les clés de rechargement suffisent.
+    if (refreshKey !== firstKey.current && getNetworkSnapshot().netOnline) void refresh();
+  }, [refreshKey, refresh]);
+  const denied = hierarchyAccessDenied(res.error) !== null;
+  useEffect(() => {
+    if (denied) onDenied();
+    // `onDenied` change à chaque rendu : le refus suffit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId, refreshKey, retryKey]);
-
-  const data = loaded?.courseId === courseId ? loaded.data : null;
+  }, [denied]);
+  const offlineLine = useLeadOfflineLine(res);
+  const data = res.data;
+  const error = !!res.error && !denied && !data && !offlineLine;
 
   return (
     <Card style={styles.block}>
@@ -80,10 +82,11 @@ export default function TeachingHierarchyStatsBlock({
         </View>
       )}
 
-      {error && <ErrorBanner message={t('teaching.errors.loadFailed')} onRetry={() => setRetryKey((k) => k + 1)} />}
+      {error && <ErrorBanner message={t('teaching.errors.loadFailed')} onRetry={retry} />}
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {!data ? (
-        !error && (
+        !error && !offlineLine && (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.moss} />
           </View>
@@ -143,6 +146,7 @@ const styles = StyleSheet.create({
   note: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 2, lineHeight: 16 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   loading: { paddingVertical: 18, alignItems: 'center' },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 4 },
   empty: { fontFamily: fonts.serif, fontStyle: 'italic', color: colors.ink3, textAlign: 'center', paddingVertical: 14 },
   unit: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.hair },
   unitHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },

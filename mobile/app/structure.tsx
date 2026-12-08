@@ -37,7 +37,19 @@ import {
   type CountryResponse, type LocalityResponse,
   type UnitResponse, type ZoneResponse,
 } from '@/services/adminApi';
-import { fetchUnassignedUnits } from '@/services/leadersApi';
+import { fetchUnassignedUnits, type HierarchyUnitView } from '@/services/leadersApi';
+import { useNetworkStatus } from '@/services/offline/network';
+import {
+  LEAD_AGE_LONG,
+  LEAD_AGE_MID,
+  LEAD_ORG_COUNTRIES,
+  LEAD_ORG_LOCALITIES,
+  LEAD_ORG_UNASSIGNED,
+  LEAD_ORG_UNITS,
+  LEAD_ORG_ZONES,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 import { fmtDate } from '@/utils/format';
 
 type Level = 'countries' | 'zones' | 'localities' | 'units';
@@ -67,11 +79,40 @@ export default function StructureScreen() {
   // `level` reste typé `Level` : `onDelete` et la modale sont génériques et le restent ;
   // seule la branche 'units' est désormais atteignable depuis le mobile.
   const level: Level = 'units';
-  const [countries, setCountries] = useState<CountryResponse[]>([]);
-  const [zones, setZones] = useState<ZoneResponse[]>([]);
-  const [localities, setLocalities] = useState<LocalityResponse[]>([]);
-  const [units, setUnits] = useState<UnitResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  // D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — listes `lead.org.*` (préchargées par `lead.pack`) affichées depuis
+  // le téléphone, revalidées si elles ont vieilli ; créer / modifier / supprimer et l'historique restent EN LIGNE.
+  const { online } = useNetworkStatus();
+  const countriesRes = useLeadResource<CountryResponse[]>(
+    LEAD_ORG_COUNTRIES,
+    ({ timeout }) => listCountries({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const zonesRes = useLeadResource<ZoneResponse[]>(
+    LEAD_ORG_ZONES,
+    ({ timeout }) => listZones(undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const localitiesRes = useLeadResource<LocalityResponse[]>(
+    LEAD_ORG_LOCALITIES,
+    ({ timeout }) => listLocalities({}, { timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const unitsRes = useLeadResource<UnitResponse[]>(
+    LEAD_ORG_UNITS,
+    ({ timeout }) => listUnits({}, { timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const orphansRes = useLeadResource<HierarchyUnitView[]>(
+    LEAD_ORG_UNASSIGNED,
+    ({ timeout }) => fetchUnassignedUnits({ timeout }),
+    { maxAgeMs: LEAD_AGE_MID, revalidateOnFocus: false },
+  );
+  const countries = useMemo(() => countriesRes.data ?? [], [countriesRes.data]);
+  const zones = useMemo(() => zonesRes.data ?? [], [zonesRes.data]);
+  const localities = useMemo(() => localitiesRes.data ?? [], [localitiesRes.data]);
+  const units = useMemo(() => unitsRes.data ?? [], [unitsRes.data]);
+  const loading = unitsRes.loading && online;
+  const offlineLine = useLeadOfflineLine(unitsRes);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<{ level: Level; item: any | null } | null>(null);
   // Palier C4 (JP 14/08) — historique des créations d'assemblées, en LECTURE SEULE et paginé
@@ -85,25 +126,18 @@ export default function StructureScreen() {
   // J-4 (14/09) — assemblées de MON périmètre sans dirigeant rattaché (RG-DS-10). La fonction
   // vient de l'écran Hiérarchie, qui ne doit plus afficher QUE la chaîne de supervision : le
   // « dirigeant requis » est une information géographique, sa place est ici.
-  const [needsLeaderIds, setNeedsLeaderIds] = useState<Set<string>>(new Set());
+  // En échec (rien de gardé), on ne marque RIEN : mieux vaut aucun label qu'un « dirigeant requis » posé au
+  // hasard sur des assemblées qui en ont un.
+  const needsLeaderIds = useMemo(() => new Set((orphansRes.data ?? []).map((unit) => unit.id)), [orphansRes.data]);
 
+  const refreshCountries = countriesRes.refresh;
+  const refreshZones = zonesRes.refresh;
+  const refreshLocalities = localitiesRes.refresh;
+  const refreshUnits = unitsRes.refresh;
+  const refreshOrphans = orphansRes.refresh;
   const load = useCallback(async () => {
-    const [c, z, l, u, orphans] = await Promise.allSettled([
-      listCountries(), listZones(), listLocalities(), listUnits(), fetchUnassignedUnits(),
-    ]);
-    if (c.status === 'fulfilled') setCountries(c.value);
-    if (z.status === 'fulfilled') setZones(z.value);
-    if (l.status === 'fulfilled') setLocalities(l.value);
-    if (u.status === 'fulfilled') setUnits(u.value);
-    // En échec, on ne marque RIEN : mieux vaut aucun label qu'un « dirigeant requis » posé au
-    // hasard sur des assemblées qui en ont un.
-    setNeedsLeaderIds(new Set(
-      orphans.status === 'fulfilled' ? orphans.value.map((unit) => unit.id) : [],
-    ));
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+    await Promise.allSettled([refreshCountries(), refreshZones(), refreshLocalities(), refreshUnits(), refreshOrphans()]);
+  }, [refreshCountries, refreshZones, refreshLocalities, refreshUnits, refreshOrphans]);
 
   // Chargement PARESSEUX : l'endpoint est réservé au secrétariat / superAdmin, on ne l'appelle
   // qu'à la première ouverture de la section.
@@ -206,6 +240,7 @@ export default function StructureScreen() {
         <Text style={styles.title}>{t('structure.title')}</Text>
       </View>
       <Text style={styles.subtitle}>{t('structure.subtitle')}</Text>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {/* Lot S1 (D4) : un non-manager voit d'abord SON rattachement — les listes ci-dessous
           restent scopées backend (souvent vides pour un membre simple). */}
@@ -235,9 +270,11 @@ export default function StructureScreen() {
         label={t('structure.addUnit')}
         variant="soft"
         onPress={() => setEditing({ level, item: null })}
+        disabled={!online}
         style={{ marginTop: 16 }}
         iconLeft={<Ionicons name="add" size={18} color={colors.mossDeep} />}
       />
+      {!online && <Text style={styles.savedAt}>{t('offline.onlineOnly')}</Text>}
 
       {/* J-4 (14/09) : le rappel « des assemblées de votre périmètre attendent un dirigeant »
           vivait sur l'écran Hiérarchie. Il est ici, avec les assemblées elles-mêmes. */}
@@ -249,7 +286,7 @@ export default function StructureScreen() {
 
       <View style={{ gap: 8, marginTop: 12 }}>
         {rows.map((r: any) => (
-          <Card key={r.id} style={styles.itemCard} onPress={canEdit ? () => setEditing({ level, item: r }) : undefined}>
+          <Card key={r.id} style={styles.itemCard} onPress={canEdit && online ? () => setEditing({ level, item: r }) : undefined}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={styles.itemTitleRow}>
                 <Text style={styles.itemName}>{r.name}</Text>
@@ -263,17 +300,17 @@ export default function StructureScreen() {
                 {t('structure.unitMeta', { locality: r.localityName, code: r.joinCode })}
               </Text>
             </View>
-            {canEdit && <Ionicons name="chevron-forward" size={16} color={colors.ink3} />}
+            {canEdit && online && <Ionicons name="chevron-forward" size={16} color={colors.ink3} />}
           </Card>
         ))}
-        {rows.length === 0 && <Text style={styles.empty}>{t('structure.emptyUnits')}</Text>}
+        {rows.length === 0 && !!unitsRes.data && <Text style={styles.empty}>{t('structure.emptyUnits')}</Text>}
       </View>
 
       {/* Palier C4 (JP 14/08) — historique des créations d'assemblées : LECTURE SEULE, affiché
           uniquement sur l'onglet Assemblées et pour le secrétariat / superAdmin. */}
       {canSeeHistory && (
         <View style={styles.historyBlock}>
-          <Pressable onPress={() => setHistoryOpen((v) => !v)} style={styles.historyHeader} hitSlop={6}>
+          <Pressable onPress={() => setHistoryOpen((v) => !v)} disabled={!online && !historyOpen} style={styles.historyHeader} hitSlop={6}>
             <Text style={styles.historyTitle}>{t('structure.historyTitle')}</Text>
             <Ionicons name={historyOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.ink3} />
           </Pressable>
@@ -684,6 +721,7 @@ const styles = StyleSheet.create({
   },
   itemMeta: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 2 },
   empty: { fontFamily: fonts.sans, fontSize: 13, color: colors.ink3, fontStyle: 'italic', marginTop: 8 },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   historyBlock: { marginTop: 22, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.hair },
   historyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   historyTitle: { fontFamily: fonts.serif, fontSize: 17, color: colors.ink },

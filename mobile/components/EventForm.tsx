@@ -14,17 +14,17 @@ import { DatePickerModal } from '@/components/DeclarationForm';
 import { colors, fonts, radii } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
-  createEvent,
-  updateEvent,
+  type EventCreateRequest,
   type EventResponse,
   type EventScopesResponse,
   type EventTypeDto,
   type ScopeNode,
 } from '@/services/eventsApi';
 import { newEventClientId } from '@/services/eventQueue';
-import { eventActionMessage } from '@/utils/eventErrors';
+import { queueEventCreate, queueEventOp } from '@/services/offline/eventsLocal';
 import {
   counterDraft,
+  eventLabel,
   filledPreacher,
   guestsExceedParticipants,
   isEnglishLang,
@@ -53,9 +53,12 @@ import { parseLocalDate, toLocalDate } from '@/utils/format';
  * D-EVT-16 (JP 14/10) : le prédicateur suit la même règle — proposé pour un type évangélique
  * seulement, dans les deux usages (on le connaît souvent dès la programmation), juste après le
  * type et la date ; vers un type non évangélique, il est envoyé à null.
- * La déclaration terrain (DONE, file hors-ligne) a son propre écran : `app/events/declare`.
- * Programmer et modifier exigent le réseau (plan §6.3 : seules les déclarations passent par la
- * file). Le serveur revalide tout — nœud, type, dates : les contrôles d'ici évitent un aller-retour.
+ * La déclaration terrain (DONE) a son propre écran : `app/events/declare`.
+ * D-HL-16 / D-HL-19 (JP 07/12, lot OFF-2, contrat 07_12_2026/04 §5.4) : programmer et modifier ne demandent
+ * plus le réseau — la saisie est enregistrée sur le téléphone (`events.local`) puis mise en file (création
+ * `events.create` ; modification `events.op`, corps complet comme avant, nœud absent s'il est inchangé). Le
+ * serveur revalide tout à l'envoi — nœud, type, dates : les contrôles d'ici évitent un refus ; un refus
+ * s'affiche ensuite sur la fiche et dans « Synchronisation » (D-HL-18).
  */
 
 export type EventFormMode = 'plan' | 'edit';
@@ -79,9 +82,10 @@ export default function EventForm({
   /** Types ACTIFS du ministère (`GET /types`). */
   types: EventTypeDto[];
   scopes: EventScopesResponse;
-  /** Évènement modifié (mode `edit`). */
+  /** Évènement modifié (mode `edit`) — état AFFICHÉ (serveur + gestes en attente). */
   event?: EventResponse;
-  onSaved: (saved: EventResponse) => void;
+  /** Saisie gardée sur le téléphone et mise en file (D-HL-16). */
+  onSaved: () => void;
 }) {
   const { t, language } = useLanguage();
   const english = isEnglishLang(language);
@@ -175,35 +179,41 @@ export default function EventForm({
     setServerError(null);
     try {
       const label = type.requiresLabel ? customLabel.trim() : null;
-      let saved: EventResponse;
+      let kept: boolean;
       if (editing) {
         // Nœud inchangé = champs absents (contrat §3.7) : un nœud sorti de ma liste n'est donc
         // jamais « redéplacé » sur lui-même au risque d'un 403.
         const moved = scopeKey(target) !== scopeKey({ level: editing.scopeLevel, id: editing.scopeId });
-        saved = await updateEvent(editing.id, {
-          typeId: type.id,
-          eventDate,
-          customLabel: label,
-          endDate,
-          ...(moved ? { scopeLevel: target.level, scopeId: target.id } : {}),
-          title: trimOrNull(title),
-          preacher: replacedPreacher(preacher, type.evangelism),
-          place: trimOrNull(place),
-          // Remplacement complet : un PLANNED renvoie ses chiffres tels quels (saisis à la clôture) ;
-          // vers un type non évangélique, le serveur remet ses compteurs à null (D-EVT-15).
-          ...(isDone
-            ? replacedCounters(counters, type.evangelism)
-            : {
-                participants: editing.participants,
-                guests: editing.guests,
-                conversions: editing.conversions,
-                restorations: editing.restorations,
-                baptisms: editing.baptisms,
-              }),
-          note: trimOrNull(note),
+        kept = await queueEventOp({
+          clientId,
+          eventId: editing.id,
+          op: 'update',
+          title: eventLabel(editing, english),
+          body: {
+            typeId: type.id,
+            eventDate,
+            customLabel: label,
+            endDate,
+            ...(moved ? { scopeLevel: target.level, scopeId: target.id } : {}),
+            title: trimOrNull(title),
+            preacher: replacedPreacher(preacher, type.evangelism),
+            place: trimOrNull(place),
+            // Remplacement complet : un PLANNED renvoie ses chiffres tels quels (saisis à la clôture) ;
+            // vers un type non évangélique, le serveur remet ses compteurs à null (D-EVT-15).
+            ...(isDone
+              ? replacedCounters(counters, type.evangelism)
+              : {
+                  participants: editing.participants,
+                  guests: editing.guests,
+                  conversions: editing.conversions,
+                  restorations: editing.restorations,
+                  baptisms: editing.baptisms,
+                }),
+            note: trimOrNull(note),
+          },
         });
       } else {
-        saved = await createEvent({
+        const request: EventCreateRequest = {
           clientId,
           typeId: type.id,
           eventDate,
@@ -218,16 +228,19 @@ export default function EventForm({
           ...filledPreacher(preacher, type.evangelism),
           ...(place.trim() ? { place: place.trim() } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
+        };
+        kept = await queueEventCreate({
+          request,
+          typeName: type.name,
+          typeNameEn: type.nameEn,
+          scopeName: target.name,
+          evangelism: type.evangelism,
         });
       }
-      onSaved(saved);
-    } catch (e) {
-      setServerError(
-        eventActionMessage(e, t, {
-          UNAUTHORIZED_ACCESS: editing ? 'events.errors.actionDenied' : 'events.errors.planDenied',
-          RESOURCE_NOT_FOUND: editing ? 'events.errors.notFoundOnEdit' : 'events.errors.RESOURCE_NOT_FOUND',
-        }),
-      );
+      if (kept) onSaved();
+      else setServerError(t('errors.saveFailed'));
+    } catch {
+      setServerError(t('errors.saveFailed'));
     } finally {
       setSaving(false);
     }

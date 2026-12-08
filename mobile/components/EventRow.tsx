@@ -7,6 +7,8 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import type { EventResponse } from '@/services/eventsApi';
 import { counterParts, eventLabel, fmtEventDates, isEnglishLang, isToClose, type CounterKey } from '@/utils/events';
 import type { Translate } from '@/utils/meetingReport';
+import { useNetworkStatus } from '@/services/offline/network';
+import { offlineDateParams } from '@/services/offline/syncStatus';
 
 /**
  * Plan 14/10 (§6.3) — ligne d'évènement partagée par « Mes actions » (lot E6), l'agenda de
@@ -92,24 +94,62 @@ export function EventStatusPills({ event, t }: { event: EventResponse; t: Transl
   );
 }
 
+/** Clé de la pastille d'un geste en attente d'envoi (D-HL-19, JP 07/12). */
+export const PENDING_OP_KEY = {
+  update: 'offline.events.pendingEdit',
+  done: 'offline.events.pendingDone',
+  cancel: 'offline.events.pendingCancel',
+  delete: 'offline.events.pendingDelete',
+} as const;
+
+/** Pastille « … en attente d'envoi » d'un geste mis en file (D-HL-19, JP 07/12, contrat 07_12_2026/04 §5.4). */
+export function EventPendingPill({ op }: { op: keyof typeof PENDING_OP_KEY }) {
+  const { t } = useLanguage();
+  return <EventPill tone={colors.earthDeep} icon="cloud-upload-outline" text={t(PENDING_OP_KEY[op])} />;
+}
+
+/**
+ * RG-HL-40 (JP 07/12) — hors ligne, la date de la donnée affichée : « Données du {date} ». Rien en ligne ni sans
+ * date.
+ */
+export function EventSavedAt({ savedAt }: { savedAt: string | null }) {
+  const { t } = useLanguage();
+  const { online } = useNetworkStatus();
+  const p = offlineDateParams(savedAt);
+  if (online || !p) return null;
+  return (
+    <View style={styles.savedRow}>
+      <Ionicons name="cloud-offline-outline" size={13} color={colors.ink3} />
+      <Text style={styles.savedText}>{t('offline.savedAt', { date: t('offline.dateAt', p) })}</Text>
+    </View>
+  );
+}
+
 export function EventRow({
   event,
   mine = false,
+  pendingOp = null,
   onPress,
 }: {
   event: EventResponse;
   /** D-EVT-14 (JP 14/10) : vue du simple membre — ses propres actions parmi celles de l'assemblée. */
   mine?: boolean;
+  /** D-HL-19 (JP 07/12) : dernier geste en attente d'envoi ; une suppression barre la ligne. */
+  pendingOp?: keyof typeof PENDING_OP_KEY | null;
   onPress?: () => void;
 }) {
   const { t, language } = useLanguage();
   return (
-    <Card style={styles.row} onPress={onPress}>
+    <Card style={[styles.row, pendingOp === 'delete' && styles.rowDeleted]} onPress={onPress}>
       <View style={styles.rowHead}>
-        <Text style={styles.rowTitle} numberOfLines={2}>
+        <Text
+          style={[styles.rowTitle, pendingOp === 'delete' && styles.struck]}
+          numberOfLines={2}
+        >
           {eventLabel(event, isEnglishLang(language))}
         </Text>
         {mine && <EventPill tone={colors.moss} icon="person-outline" text={t('events.mine.ownBadge')} />}
+        {pendingOp && <EventPendingPill op={pendingOp} />}
         <EventStatusPills event={event} t={t} />
         {onPress && <Ionicons name="chevron-forward" size={16} color={colors.ink3} style={styles.chevron} />}
       </View>
@@ -143,6 +183,10 @@ export const eventRowStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   ...eventRowStyles,
   chevron: { marginTop: 2 },
+  rowDeleted: { opacity: 0.6 },
+  struck: { textDecorationLine: 'line-through' },
+  savedRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
+  savedText: { flex: 1, fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3 },
   rowSub: { marginTop: 2, fontFamily: fonts.sans, fontSize: 13, color: colors.ink2 },
   preacherRow: { marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 5 },
   preacher: { flex: 1, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', color: colors.ink2 },

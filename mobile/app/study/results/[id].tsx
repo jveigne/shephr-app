@@ -41,6 +41,7 @@ import {
 } from '@/services/assemblyApi';
 import { hierarchyAccessDenied, studyCityAccessDenied } from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
+import { READ_TIMEOUT_MS, isTransportFailure } from '@/services/offline/network';
 import { fmtPoints, toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
@@ -113,7 +114,7 @@ export default function StudyResultsScreen() {
   const load = useCallback(async () => {
     if (!sessionId) return;
     try {
-      const r = await getStudyResults(sessionId);
+      const r = await getStudyResults(sessionId, { timeout: READ_TIMEOUT_MS });
       setResults(r);
       // Le serveur fait foi : un droit rouvert (Caleb pris entre-temps) lève le verrou local.
       if (r.canPilot !== false) setPilotDenied(false);
@@ -125,7 +126,9 @@ export default function StudyResultsScreen() {
         setLocked({ canSubscribe: denied.canSubscribe, nodeId: denied.nodeId });
         setError(null);
       } else {
-        setError(studyErrorMessage(e, t));
+        // RG-HL-30 (JP 07/12, lot OFF-1, §7.10) : en ligne seulement — délai court, « Disponible avec du réseau » plutôt qu'un
+        // spinner sans fin ou une erreur technique quand le réseau manque.
+        setError(isTransportFailure(e) ? t('offline.onlineOnly') : studyErrorMessage(e, t));
       }
     } finally {
       setLoading(false);

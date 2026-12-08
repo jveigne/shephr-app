@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -27,6 +27,16 @@ import {
 } from '@/services/orgApi';
 import { contactMailto, useContactSettings } from '@/services/contactApi';
 import SelectField from '@/components/SelectField';
+import { useNetworkStatus } from '@/services/offline/network';
+import {
+  LEAD_AGE_LONG,
+  LEAD_ORG_COUNTRIES,
+  LEAD_ORG_LOCALITIES,
+  LEAD_ORG_UNITS,
+  LEAD_ORG_ZONES,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
 
 /** Région « fictive » pour les villes sans région — voir le `NO_ZONE` de `app/structure.tsx`. */
 const NO_ZONE = '__no_zone__';
@@ -40,53 +50,66 @@ const NO_ZONE = '__no_zone__';
  *
  * <p>Seule frontière : le ministère (422 `ASSEMBLY_MINISTRY_MISMATCH`). Déplacer QUELQU'UN D'AUTRE
  * reste un acte d'administration (RG-BQ-09, back-office / secrétariat) — pas ici.
+ *
+ * <p>D-HL-37 (JP 08/12, lot OFF-6) : les listes de choix se lisent d'abord sur le téléphone (`lead.org.*`) ; changer
+ * d'assemblée reste EN LIGNE (grisé sans réseau, RG-HL-47).
  */
 export default function ChangeAssemblyScreen() {
   const insets = useSafeAreaInsets();
   const { me, refreshMe } = useAuth();
   const { t } = useLanguage();
   const contact = useContactSettings();
-  const [countries, setCountries] = useState<CountrySummary[]>([]);
-  const [zones, setZones] = useState<ZoneSummary[]>([]);
-  const [cities, setCities] = useState<LocalitySummary[]>([]);
-  const [units, setUnits] = useState<UnitResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { online } = useNetworkStatus();
+  const countriesRes = useLeadResource<CountrySummary[]>(
+    LEAD_ORG_COUNTRIES,
+    ({ timeout }) => listCountries({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const zonesRes = useLeadResource<ZoneSummary[]>(
+    LEAD_ORG_ZONES,
+    ({ timeout }) => listZones({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const citiesRes = useLeadResource<LocalitySummary[]>(
+    LEAD_ORG_LOCALITIES,
+    ({ timeout }) => listLocalities({ timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const unitsRes = useLeadResource<UnitResponse[]>(
+    LEAD_ORG_UNITS,
+    ({ timeout }) => listUnits({}, { timeout }),
+    { maxAgeMs: LEAD_AGE_LONG, revalidateOnFocus: false },
+  );
+  const countries = useMemo(() => countriesRes.data ?? [], [countriesRes.data]);
+  const zones = useMemo(() => zonesRes.data ?? [], [zonesRes.data]);
+  const cities = useMemo(() => citiesRes.data ?? [], [citiesRes.data]);
+  const units = useMemo(() => unitsRes.data ?? [], [unitsRes.data]);
+  const loading = online && (countriesRes.loading || zonesRes.loading || citiesRes.loading || unitsRes.loading);
+  const offlineLine = useLeadOfflineLine(unitsRes);
   // Cascade Nation → Région → Ville (JP 16/08) : la liste à plat des villes du ministère devenait
   // illisible (des centaines d'entrées, homonymes d'une nation à l'autre). Seule la VILLE ouvre
   // la liste des assemblées ; nation et région ne servent qu'à la trouver.
-  const [countryId, setCountryId] = useState('');
-  const [zoneId, setZoneId] = useState('');
-  const [cityId, setCityId] = useState<string | null>(null);
+  // D-HL-37 (JP 08/12) : tant que la personne n'a rien choisi, la sélection est DÉRIVÉE des listes (gardées ou reçues).
+  const [picked, setPicked] = useState<{ countryId: string; zoneId: string; cityId: string | null } | null>(null);
+  const defaults = useMemo(() => {
+    // On ouvre la cascade SUR L'ASSEMBLÉE ACTUELLE : le cas courant est de rejoindre une
+    // autre assemblée de la même ville. À défaut, on présélectionne les niveaux à choix
+    // unique (ministère mono-nation).
+    const current = units.find((a) => a.id === me?.goalUnitId);
+    const city = current ? cities.find((v) => v.id === current.localityId) : undefined;
+    const zone = city?.zoneId ? zones.find((r) => r.id === city.zoneId) : undefined;
+    const nationId = zone?.countryId ?? (countries.length === 1 ? countries[0].id : '');
+    let defaultZone = zone?.id ?? (city && !city.zoneId ? NO_ZONE : '');
+    if (!city && nationId && !zone) {
+      const zs = zones.filter((r) => r.countryId === nationId);
+      if (zs.length === 1) defaultZone = zs[0].id;
+    }
+    return { countryId: nationId, zoneId: defaultZone, cityId: city ? city.id : null };
+  }, [units, cities, zones, countries, me?.goalUnitId]);
+  const selection = picked ?? defaults;
+  const { countryId, zoneId, cityId } = selection;
+  const setCityId = (id: string | null) => setPicked((p) => ({ ...(p ?? defaults), cityId: id }));
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    Promise.allSettled([listCountries(), listZones(), listLocalities(), listUnits()])
-      .then(([n, z, c, u]) => {
-        if (cancelled) return;
-        const nations = n.status === 'fulfilled' ? n.value : [];
-        const regions = z.status === 'fulfilled' ? z.value : [];
-        const villes = c.status === 'fulfilled' ? c.value : [];
-        const assemblees = u.status === 'fulfilled' ? u.value : [];
-        setCountries(nations); setZones(regions); setCities(villes); setUnits(assemblees);
-        // On ouvre la cascade SUR L'ASSEMBLÉE ACTUELLE : le cas courant est de rejoindre une
-        // autre assemblée de la même ville. À défaut, on présélectionne les niveaux à choix
-        // unique (ministère mono-nation).
-        const current = assemblees.find((a) => a.id === me?.goalUnitId);
-        const city = current ? villes.find((v) => v.id === current.localityId) : undefined;
-        const zone = city?.zoneId ? regions.find((r) => r.id === city.zoneId) : undefined;
-        const nationId = zone?.countryId ?? (nations.length === 1 ? nations[0].id : '');
-        setCountryId(nationId);
-        setZoneId(zone?.id ?? (city && !city.zoneId ? NO_ZONE : ''));
-        if (city) setCityId(city.id);
-        else if (nationId && !zone) {
-          const zs = regions.filter((r) => r.countryId === nationId);
-          if (zs.length === 1) setZoneId(zs[0].id);
-        }
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const zoneOptions = useMemo(() => {
     const list = zones.filter((z) => z.countryId === countryId);
@@ -107,11 +130,9 @@ export default function ChangeAssemblyScreen() {
   );
 
   const pickCountry = (id: string) => {
-    setCountryId(id);
     // Changer de nation invalide la région ET la ville déjà choisies.
     const zs = zones.filter((z) => z.countryId === id);
-    setZoneId(zs.length === 1 ? zs[0].id : '');
-    setCityId(null);
+    setPicked({ countryId: id, zoneId: zs.length === 1 ? zs[0].id : '', cityId: null });
   };
 
   const onPick = async (unit: UnitResponse) => {
@@ -158,6 +179,7 @@ export default function ChangeAssemblyScreen() {
         <Text style={styles.title}>{t('assembly.title')}</Text>
       </View>
       <Text style={styles.subtitle}>{t('assembly.subtitle')}</Text>
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {me?.unitNames?.length ? (
         <Card variant="paper2" style={styles.currentCard}>
@@ -192,7 +214,7 @@ export default function ChangeAssemblyScreen() {
               label={t('join.pickRegion')}
               options={zoneOptions}
               pick={zoneOptions.find((z) => z.id === zoneId) ?? null}
-              onChange={(z) => { setZoneId(z.id); setCityId(null); }}
+              onChange={(z) => setPicked({ ...selection, zoneId: z.id, cityId: null })}
               disabled={countryId === ''}
             />
             <SelectField
@@ -216,7 +238,7 @@ export default function ChangeAssemblyScreen() {
                     key={u.id}
                     variant="paper2"
                     style={styles.row}
-                    onPress={saving ? undefined : () => onPick(u)}
+                    onPress={saving || !online ? undefined : () => onPick(u)}
                   >
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.rowName}>{u.name}</Text>
@@ -229,6 +251,7 @@ export default function ChangeAssemblyScreen() {
                 ))}
                 {cityUnits.length === 0 && <Text style={styles.empty}>{t('assembly.noAssembly')}</Text>}
               </View>
+              {!online && cityUnits.length > 0 && <Text style={styles.savedAt}>{t('offline.onlineOnly')}</Text>}
               {saving && <ActivityIndicator color={colors.moss} style={{ marginTop: 18 }} />}
             </>
           )}
@@ -261,6 +284,7 @@ export default function ChangeAssemblyScreen() {
 }
 
 const styles = StyleSheet.create({
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 6 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 2 },
   title: { flex: 1, fontFamily: fonts.serif, fontSize: 26, color: colors.ink, letterSpacing: -0.4 },
   subtitle: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 4, lineHeight: 18 },

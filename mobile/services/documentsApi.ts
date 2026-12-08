@@ -214,17 +214,21 @@ export async function getDocumentFile(slug: string): Promise<DocumentFileRespons
 }
 
 /** Espace Documents (RG-DOC-09, RG-FOLDER-02) — déjà trié par portée, nom, publication ↓. */
-export async function listDocuments(params?: { categoryId?: string; q?: string }): Promise<DocumentListItem[]> {
+export async function listDocuments(
+  params?: { categoryId?: string; q?: string },
+  // D-HL-27 (JP 07/12, lot OFF-5) : délai court de la revalidation hors ligne (`useOfflineResource`).
+  cfg?: { timeout?: number },
+): Promise<DocumentListItem[]> {
   const query: Record<string, string> = {};
   if (params?.categoryId) query.categoryId = params.categoryId;
   if (params?.q?.trim()) query.q = params.q.trim();
-  const { data } = await apiClient.get<DocumentListItem[]>('/api/church/documents', { params: query });
+  const { data } = await apiClient.get<DocumentListItem[]>('/api/church/documents', { ...cfg, params: query });
   return data ?? [];
 }
 
 /** D-DOC-16 (JP 19/10) : dossiers actifs du ministère, à plat (`parentId`). */
-export async function getDocumentCategories(): Promise<DocumentCategoryItem[]> {
-  const { data } = await apiClient.get<DocumentCategoryItem[]>('/api/church/documents/categories');
+export async function getDocumentCategories(cfg?: { timeout?: number }): Promise<DocumentCategoryItem[]> {
+  const { data } = await apiClient.get<DocumentCategoryItem[]>('/api/church/documents/categories', cfg);
   return data ?? [];
 }
 

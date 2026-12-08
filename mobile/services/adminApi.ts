@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 import type { Language, ModuleRole } from '@/services/authApi';
 
@@ -13,8 +14,9 @@ export interface CountryResponse {
   active: boolean;
 }
 
-export async function listCountries(): Promise<CountryResponse[]> {
-  const { data } = await apiClient.get<CountryResponse[]>('/api/church/admin/countries');
+export async function listCountries(config?: AxiosRequestConfig): Promise<CountryResponse[]> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+  const { data } = await apiClient.get<CountryResponse[]>('/api/church/admin/countries', config);
   return data;
 }
 
@@ -64,8 +66,9 @@ export interface ZoneResponse {
   active: boolean;
 }
 
-export async function listZones(countryId?: string): Promise<ZoneResponse[]> {
+export async function listZones(countryId?: string, config?: AxiosRequestConfig): Promise<ZoneResponse[]> {
   const { data } = await apiClient.get<ZoneResponse[]>('/api/church/admin/zones', {
+    ...config,
     params: countryId ? { countryId } : undefined,
   });
   return data;
@@ -95,8 +98,11 @@ export interface LocalityResponse {
   country: string | null;
 }
 
-export async function listLocalities(params: { zoneId?: string } = {}): Promise<LocalityResponse[]> {
-  const { data } = await apiClient.get<LocalityResponse[]>('/api/church/admin/localities', { params });
+export async function listLocalities(
+  params: { zoneId?: string } = {},
+  config?: AxiosRequestConfig,
+): Promise<LocalityResponse[]> {
+  const { data } = await apiClient.get<LocalityResponse[]>('/api/church/admin/localities', { ...config, params });
   return data;
 }
 
@@ -130,8 +136,8 @@ export interface UnitResponse {
   language: Language;
 }
 
-export async function listUnits(params: { localityId?: string } = {}): Promise<UnitResponse[]> {
-  const { data } = await apiClient.get<UnitResponse[]>('/api/church/admin/units', { params });
+export async function listUnits(params: { localityId?: string } = {}, config?: AxiosRequestConfig): Promise<UnitResponse[]> {
+  const { data } = await apiClient.get<UnitResponse[]>('/api/church/admin/units', { ...config, params });
   return data;
 }
 
@@ -251,10 +257,11 @@ export interface GoalSubmissionSummary {
 
 export async function fetchGoalSubmissionSummary(
   params: { placeNodeId?: string; search?: string } = {},
+  config?: AxiosRequestConfig,
 ): Promise<GoalSubmissionSummary> {
   const { data } = await apiClient.get<GoalSubmissionSummary>(
     '/api/church/admin/users/goal-submission-summary',
-    { params },
+    { ...config, params },
   );
   return data;
 }
@@ -263,8 +270,9 @@ export async function listUsers(
   // JP 31/07 — filtrage et pagination CÔTÉ SERVEUR : `placeNodeId` (nation, région ou ville)
   // et `search` (noms approchés, indépendant du filtre géographique) sont résolus par le backend.
   params: { active?: boolean; page?: number; size?: number; placeNodeId?: string; search?: string } = {},
+  config?: AxiosRequestConfig,
 ): Promise<UsersPage> {
-  const { data } = await apiClient.get<UsersPage>('/api/church/admin/users', { params });
+  const { data } = await apiClient.get<UsersPage>('/api/church/admin/users', { ...config, params });
   return data;
 }
 

@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 
 // Demandes de création de structure (RDG 22/07/2026 — Lot D4).
@@ -41,8 +42,9 @@ export interface StructureRequestContext {
   cities: RequestNodeOption[];
 }
 
-export async function fetchRequestContext(): Promise<StructureRequestContext> {
-  const { data } = await apiClient.get<StructureRequestContext>('/api/church/structure-requests/context');
+export async function fetchRequestContext(config?: AxiosRequestConfig): Promise<StructureRequestContext> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+  const { data } = await apiClient.get<StructureRequestContext>('/api/church/structure-requests/context', config);
   // Normalisation défensive : un backend pas encore migré v2 (ou un champ absent) ne doit
   // jamais faire planter l'écran — on dégrade en listes vides.
   return {

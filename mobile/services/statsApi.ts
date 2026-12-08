@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -67,10 +68,12 @@ interface PeriodParams extends StatusParam {
 export async function getSummary(
   unitId?: string,
   status?: DeclarationStatus,
+  config?: AxiosRequestConfig,
 ): Promise<DonationSummary> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
   const { data } = await apiClient.get<DonationSummary>(
     '/api/church/donations/stats/summary',
-    { params: { unitId, status } },
+    { ...config, params: { unitId, status } },
   );
   return data;
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, RefreshControl, ScrollView } from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
@@ -20,14 +20,10 @@ import {
   getLocalityMeetingStats,
   getStudyLocalityOverview,
   getStudyLocalityStats,
-  listAssemblyLocalities,
   listLocalityMeetings,
-  listStudyLocalities,
   listStudyLocalityMembers,
   listTeachingCourses,
-  listTeachingLocalities,
   studyErrorMessage,
-  type AssemblyLocality,
   type StudyLocalityMember,
   type StudyLocalityModule,
   type StudyLocalityOverview,
@@ -57,7 +53,47 @@ import { notify } from '@/utils/dialogs';
 import { fmtPoints, toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { goBack } from '@/utils/navigation';
-import { mergeCities, type CityEntry } from '@/utils/cityFollowUp';
+import { type CityEntry } from '@/utils/cityFollowUp';
+import { isTransportFailure, useNetworkStatus } from '@/services/offline/network';
+import { useCityFollowUp } from '@/hooks/useCityFollowUp';
+import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { TEACHING_COURSES, TEACHING_COURSES_MAX_AGE } from '@/services/offline/teachingLocal';
+import {
+  LEAD_AGE_MID,
+  cityLocked,
+  leadCityResource,
+  markCityLocked,
+  useLeadLocks,
+  useLeadOfflineLine,
+  useLeadResource,
+} from '@/services/offline/leadCache';
+
+/**
+ * RG-HL-30 / §7.10 (JP 07/12, lot OFF-1) — le suivi de la ville reste EN LIGNE seulement : sans réseau (ou réseau trop
+ * lent), « Disponible avec du réseau » plutôt qu'une erreur technique.
+ */
+function cityErrorMessage(e: unknown, t: (k: string, o?: any) => string): string {
+  return isTransportFailure(e) ? t('offline.onlineOnly') : studyErrorMessage(e, t);
+}
+
+/**
+ * D-HL-37 (JP 08/12, lot OFF-6) : le tirer-pour-rafraîchir (`reloadKey`) relit la vue gardée sans la démonter — la
+ * donnée affichée reste à l'écran pendant la relecture. Sans réseau, rien n'est demandé.
+ */
+function useReloadOn(reloadKey: number, refresh: () => Promise<void>, online: boolean): void {
+  const seen = useRef(reloadKey);
+  useEffect(() => {
+    if (reloadKey === seen.current) return;
+    seen.current = reloadKey;
+    if (online) void refresh();
+  }, [reloadKey, refresh, online]);
+}
+
+/** Jour local (`YYYY-MM-DD`) d'une donnée gardée ; aujourd'hui à défaut. */
+function dayOf(savedAt: string | null): string {
+  const d = savedAt ? new Date(savedAt) : null;
+  return toLocalDate(d && !Number.isNaN(d.getTime()) ? d : new Date());
+}
 
 type StudyTab = 'overview' | 'members' | 'stats';
 type Tab = StudyTab | 'journal' | 'events' | 'teaching';
@@ -99,25 +135,48 @@ type Translate = (k: string, o?: any) => string;
  * quand le serveur dit l'essai disponible), jamais un toast, sans aucun paiement (RG-ABO-24, D-ABO-13). Pas d'export Bertoua sur
  * l'app (§12.2) ; le journal PDF de la ville réutilise le générateur consolidé de la Hiérarchie.
  * Pas de react-query : useState + useFocusEffect.
+ *
+ * <p>D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6, contrat 07_12_2026/06 §5) — LOCAL D'ABORD : la liste des villes vient de
+ * `lead.home.cities` (préchargée par `lead.pack`) ; les vues Assemblées / Membres / Statistiques / Journal déjà
+ * consultées sont gardées (`lead.city.{id}.*`, index LRU `lead.stats-idx`) et s'affichent avec « Données du … », jamais
+ * recalculées. Un verrou Néhémie reçu (403 ETUDE_SUIVI / JOURNAL) est mémorisé dans `lead.locks` et retire aussitôt
+ * les vues gardées de la ville : hors ligne, une ville verrouillée montre le VERROU, jamais un contenu gardé. Évènements
+ * et Enseignement restent en ligne (non couverts par le contrat) ; le journal PDF aussi.
  */
 export default function StudyCityScreen() {
   const params = useLocalSearchParams<{ localityId?: string }>();
   const wanted = typeof params.localityId === 'string' && params.localityId ? params.localityId : null;
   const { t } = useLanguage();
   const { hasAssembly, hasEvents } = useAuth();
-
-  const [localities, setLocalities] = useState<CityEntry[] | null>(null);
-  const [localityId, setLocalityId] = useState<string | null>(wanted);
-  const [listError, setListError] = useState<string | null>(null);
+  const { online } = useNetworkStatus();
+  const locks = useLeadLocks();
+  const follow = useCityFollowUp();
+  const localities: CityEntry[] | null = follow.known ? follow.cities : follow.loading ? null : [];
+  // Une panne de relecture garde la liste connue (« Données du … » hors ligne) ; sans liste, on dit pourquoi.
+  const listError = follow.error && !follow.known ? cityErrorMessage(follow.error, t) : null;
+  const listLine = useLeadOfflineLine(follow.known ? { data: follow.cities, savedAt: follow.savedAt } : null);
+  // Ville choisie par la personne (ou demandée par le lien) ; absente de la liste → la première.
+  const [pickedId, setLocalityId] = useState<string | null>(wanted);
+  const localityId =
+    localities && pickedId && localities.some((l) => l.localityId === pickedId)
+      ? pickedId
+      : (localities?.[0]?.localityId ?? pickedId);
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<Tab>('overview');
   const [moduleId, setModuleId] = useState<string | null>(null);
   // Remonté par un onglet Bertoua sur 403 ETUDE_SUIVI : le verrou remplace les trois onglets Bertoua
   // (§9.1) — jamais Journal ni Évènements, qui ont leur propre code.
-  const [denied, setDenied] = useState<{ canSubscribe: boolean } | null>(null);
+  // `listAt` : date de la liste au moment du refus — une liste relue depuis qui dit la ville `entitled` lève le verrou.
+  const [denied, setDenied] = useState<{ forId: string; listAt: string | null } | null>(null);
   // Périodes du Journal et des Évènements, gardées au tirer-pour-rafraîchir et au changement de ville.
   // D-FIN-02 (JP 06/11) : un ministère sans contenu n'a pas d'onglet Enseignement.
-  const [courses, setCourses] = useState<TeachingCourseSummary[]>([]);
+  // D-HL-37 : liste des cours lue sous son nom exact (`teaching.courses`, lot OFF-5), en lecture seule.
+  const coursesRes = useOfflineResource<TeachingCourseSummary[]>(
+    TEACHING_COURSES,
+    () => listTeachingCourses(),
+    { maxAgeMs: TEACHING_COURSES_MAX_AGE, revalidateOnFocus: false },
+  );
+  const courses = Array.isArray(coursesRes.data) ? coursesRes.data : [];
   const [journalPeriod, setJournalPeriod] = useState<JournalPeriod>(() => currentPeriod('month'));
   const [eventPeriod, setEventPeriod] = useState<EventPeriod>(() => defaultPeriod('year'));
   // Incrémenté par le tirer-pour-rafraîchir : les onglets rechargent.
@@ -128,55 +187,13 @@ export default function StudyCityScreen() {
     localityRef.current = localityId;
   }, [localityId]);
 
-  const loadLocalities = useCallback(async () => {
-    // Les listes en parallèle ; l'échec de l'une n'empêche pas les autres de s'afficher.
-    const [study, journal, teaching] = await Promise.allSettled([
-      listStudyLocalities(),
-      hasAssembly ? listAssemblyLocalities() : Promise.resolve<AssemblyLocality[]>([]),
-      listTeachingLocalities(),
-    ]);
-    const failed =
-      study.status === 'rejected'
-        ? study.reason
-        : journal.status === 'rejected'
-          ? journal.reason
-          : teaching.status === 'rejected'
-            ? teaching.reason
-            : null;
-    const list = mergeCities(
-      study.status === 'fulfilled' ? study.value : [],
-      journal.status === 'fulfilled' ? journal.value : [],
-      teaching.status === 'fulfilled' ? teaching.value : [],
-    );
-    // Une panne garde les cours déjà connus : l'onglet ne disparaît pas sous les yeux.
-    void listTeachingCourses().then(setCourses, () => undefined);
-    if (failed && list.length === 0) {
-      setListError(studyErrorMessage(failed, t));
-      setLocalities((cur) => cur ?? []);
-      return;
-    }
-    const cur = localityRef.current;
-    const next = cur && list.some((l) => l.localityId === cur) ? cur : (list[0]?.localityId ?? null);
-    setLocalities(list);
-    setListError(failed ? studyErrorMessage(failed, t) : null);
-    localityRef.current = next;
-    setLocalityId(next);
-    // Revue 27/10 : un verrou posé par un 403 ETUDE_SUIVI ne survit pas au retour sur l'écran quand
-    // la liste dit désormais la ville `entitled` (renouvellement fait sur le web entre-temps) —
-    // le contenu est remonté et relu ; s'il répond encore 403, le verrou revient.
-    if (list.find((l) => l.localityId === next)?.studyEntitled) setDenied(null);
-  }, [hasAssembly, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void loadLocalities();
-    }, [loadLocalities]),
-  );
+  // La liste se relit d'elle-même au retour sur l'écran (`useCityFollowUp`, local d'abord).
+  const loadLocalities = follow.reload;
 
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadLocalities();
+      await Promise.allSettled([loadLocalities(), coursesRes.refresh()]);
       setDenied(null);
       setReloadKey((k) => k + 1);
     } finally {
@@ -198,9 +215,13 @@ export default function StudyCityScreen() {
 
   // Un 403 ne verrouille que la ville qui l'a demandé : la réponse tardive d'une ville quittée
   // (StudyContent démonté) ne verrouille pas la ville nouvellement choisie (revue 27/10).
-  const onDenied = useCallback((forId: string, d: { canSubscribe: boolean }) => {
-    if (forId === localityRef.current) setDenied(d);
-  }, []);
+  const listAt = follow.savedAt;
+  const onDenied = useCallback(
+    (forId: string) => {
+      if (forId === localityRef.current) setDenied({ forId, listAt });
+    },
+    [listAt],
+  );
 
   const pickLocality = (id: string) => {
     if (id === localityId) return;
@@ -226,7 +247,18 @@ export default function StudyCityScreen() {
   const isStudyTab = shownTab != null && STUDY_TABS.includes(shownTab);
 
   // §9.3 : cadenas Bertoua sans attendre le 403 quand la liste dit déjà que la ville n'ouvre pas droit.
-  const studyLocked = denied != null || selected?.studyEntitled === false;
+  // Revue 27/10 : un verrou posé par un 403 ETUDE_SUIVI ne survit pas à une liste relue qui dit désormais la ville
+  // `entitled` (renouvellement fait sur le web entre-temps) — le contenu est relu ; s'il répond encore 403, il revient.
+  const deniedNow =
+    denied != null &&
+    denied.forId === localityId &&
+    !(selected?.studyEntitled === true && denied.listAt !== follow.savedAt);
+  // D-HL-38 (JP 08/12) : hors ligne, un verrou mémorisé l'emporte (jamais un contenu gardé) ; en ligne, la vue est
+  // relue et le serveur tranche (les vues de la ville ont été retirées au verrou, rien de gardé ne s'ouvre).
+  const studyLocked =
+    deniedNow || selected?.studyEntitled === false || (!online && cityLocked(locks, selected?.localityId, 'study'));
+  // Hors ligne, la mémoire des verrous n'est pas encore relue : rien ne s'affiche (ni verrou ni contenu).
+  const locksPending = !online && locks === null;
 
   const tabLabel = (k: Tab) => t(`study.city.tabs.${k}`);
   const kicker = isStudyTab ? t('study.tile.title') : shownTab ? tabLabel(shownTab) : t('study.city.entry');
@@ -245,6 +277,7 @@ export default function StudyCityScreen() {
       <Text style={styles.title}>{selected ? t('study.city.titleOf', { city: selected.localityName }) : t('study.city.title')}</Text>
 
       {!!listError && <ErrorBanner message={listError} onRetry={loadLocalities} />}
+      {!!listLine && <Text style={styles.muted}>{listLine}</Text>}
 
       {localities === null ? (
         <View style={styles.loadingBox}>
@@ -331,12 +364,14 @@ export default function StudyCityScreen() {
 
           {selected &&
             shownTab &&
+            !locksPending &&
             (isStudyTab ? (
               studyLocked ? (
                 <StudyCityLock localityId={selected.localityId} />
               ) : (
                 <StudyContent
-                  key={`${selected.localityId}:${reloadKey}`}
+                  key={selected.localityId}
+                  reloadKey={reloadKey}
                   localityId={selected.localityId}
                   tab={shownTab as StudyTab}
                   moduleId={moduleId}
@@ -346,7 +381,8 @@ export default function StudyCityScreen() {
               )
             ) : shownTab === 'journal' ? (
               <JournalTab
-                key={`${selected.localityId}:${reloadKey}`}
+                key={selected.localityId}
+                reloadKey={reloadKey}
                 city={selected}
                 period={journalPeriod}
                 onPeriod={setJournalPeriod}
@@ -385,18 +421,21 @@ export default function StudyCityScreen() {
 /** Contenu Bertoua d'une ville ouvrant droit : filtre d'unité et données de l'onglet. */
 function StudyContent({
   localityId,
+  reloadKey,
   tab,
   moduleId,
   onModule,
   onDenied,
 }: {
   localityId: string;
+  reloadKey: number;
   tab: StudyTab;
   moduleId: string | null;
   onModule: (id: string | null) => void;
-  onDenied: (localityId: string, d: { canSubscribe: boolean }) => void;
+  onDenied: (localityId: string) => void;
 }) {
   const { t } = useLanguage();
+  const { online } = useNetworkStatus();
   // Démonté (ville quittée, rafraîchissement) : ses requêtes en vol ne remontent plus de verrou.
   const alive = useRef(true);
   useEffect(() => {
@@ -405,33 +444,30 @@ function StudyContent({
       alive.current = false;
     };
   }, []);
-  const deny = useCallback(
-    (d: { canSubscribe: boolean }) => {
-      if (alive.current) onDenied(localityId, d);
-    },
-    [localityId, onDenied],
-  );
+  const deny = useCallback(() => {
+    if (alive.current) onDenied(localityId);
+  }, [localityId, onDenied]);
   // La vue Assemblées est lue SANS filtre : elle fournit la liste des unités et des assemblées
   // (filtres des autres onglets) ; le filtre d'unité y est appliqué à l'affichage.
-  const [overview, setOverview] = useState<StudyLocalityOverview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadOverview = useCallback(async () => {
-    try {
-      setOverview(await getStudyLocalityOverview(localityId));
-      setError(null);
-    } catch (e: any) {
-      const d = studyCityAccessDenied(e);
-      if (d) deny({ canSubscribe: d.canSubscribe });
-      else setError(studyErrorMessage(e, t));
-    }
-  }, [localityId, deny, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void loadOverview();
-    }, [loadOverview]),
+  // D-HL-37 : gardée (`lead.city.{id}` · ov), relue au retour sur l'écran avec du réseau.
+  const fetchOverview = useCallback(
+    ({ timeout }: { timeout: number }) => getStudyLocalityOverview(localityId, undefined, { timeout }),
+    [localityId],
   );
+  const res = useLeadResource<StudyLocalityOverview>(leadCityResource(localityId, 'ov', {}), fetchOverview, {
+    maxAgeMs: LEAD_AGE_MID,
+    lru: 'stats',
+    lock: { kind: 'city', localityId, tab: 'study' },
+  });
+  useReloadOn(reloadKey, res.refresh, online);
+  const overviewDenied = res.refused && !!studyCityAccessDenied(res.error);
+  useEffect(() => {
+    if (overviewDenied) deny();
+  }, [overviewDenied, deny]);
+  const overview = res.data;
+  const error = res.error && !res.data && online && !overviewDenied ? cityErrorMessage(res.error, t) : null;
+  const offlineLine = useLeadOfflineLine(res);
+  const loadOverview = res.refresh;
 
   const modules = overview?.modules ?? [];
 
@@ -452,21 +488,29 @@ function StudyContent({
       )}
 
       {!!error && <ErrorBanner message={error} onRetry={loadOverview} />}
+      {tab === 'overview' && !!offlineLine && <Text style={styles.muted}>{offlineLine}</Text>}
 
       {tab === 'overview' ? (
         overview ? (
           <OverviewTab overview={overview} moduleId={moduleId} />
         ) : (
-          !error && (
+          !error &&
+          online && (
             <View style={styles.loadingBox}>
               <ActivityIndicator color={colors.moss} />
             </View>
           )
         )
       ) : tab === 'members' ? (
-        <MembersTab localityId={localityId} moduleId={moduleId} overview={overview} onDenied={deny} />
+        <MembersTab
+          localityId={localityId}
+          reloadKey={reloadKey}
+          moduleId={moduleId}
+          overview={overview}
+          onDenied={deny}
+        />
       ) : (
-        <StatsTab localityId={localityId} moduleId={moduleId} onDenied={deny} />
+        <StatsTab localityId={localityId} reloadKey={reloadKey} moduleId={moduleId} onDenied={deny} />
       )}
     </>
   );
@@ -485,55 +529,57 @@ function StudyContent({
  */
 function JournalTab({
   city,
+  reloadKey,
   period,
   onPeriod,
 }: {
   city: CityEntry;
+  reloadKey: number;
   period: JournalPeriod;
   onPeriod: (p: JournalPeriod) => void;
 }) {
   const { t, language } = useLanguage();
-  const [loaded, setLoaded] = useState<{ key: string; rows: UnitMeetingStats[]; todayIso: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [denied, setDenied] = useState(false);
+  const { me } = useAuth();
+  const { online } = useNetworkStatus();
+  const locks = useLeadLocks();
+  // Droit retiré pendant la génération du PDF (fin de période, grâce échue) : verrou à la place de l'onglet.
+  const [pdfDenied, setPdfDenied] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const seq = useRef(0);
   const { from, to } = journalRange(period);
-  const dataKey = `${from}|${to}`;
-  const locked = denied || city.journalEntitled === false;
-
-  const load = useCallback(async () => {
-    if (city.journalEntitled === false) return;
-    const mine = ++seq.current;
-    try {
-      const rows = await getLocalityMeetingStats(city.localityId, from, to);
-      if (mine !== seq.current) return; // une réponse plus ancienne n'écrase pas la dernière
-      setLoaded({ key: `${from}|${to}`, rows, todayIso: toLocalDate(new Date()) });
-      setError(null);
-    } catch (e: any) {
-      if (mine !== seq.current) return;
-      if (cityJournalAccessDenied(e)) setDenied(true);
-      else setError(studyErrorMessage(e, t));
-    }
-  }, [city.localityId, city.journalEntitled, from, to, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
+  // D-HL-37 : statistiques de la période gardées par ville et par période (`lead.city.{id}` · journal), sans
+  // appeler `/locality/{id}/stats` quand la liste dit déjà la ville sans `JOURNAL`.
+  const fetchRows = useCallback(
+    ({ timeout }: { timeout: number }) => getLocalityMeetingStats(city.localityId, from, to, { timeout }),
+    [city.localityId, from, to],
   );
+  const res = useLeadResource<UnitMeetingStats[]>(
+    city.journalEntitled === false ? null : leadCityResource(city.localityId, 'journal', { from, to }),
+    fetchRows,
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'city', localityId: city.localityId, tab: 'journal' } },
+  );
+  useReloadOn(reloadKey, res.refresh, online);
+  const deniedNow = res.refused && cityJournalAccessDenied(res.error);
+  // D-HL-38 (JP 08/12) : hors ligne, un verrou JOURNAL mémorisé l'emporte sur tout contenu.
+  const locked =
+    pdfDenied ||
+    deniedNow ||
+    city.journalEntitled === false ||
+    (!online && cityLocked(locks, city.localityId, 'journal'));
+  const error = res.error && !res.data && online && !deniedNow ? cityErrorMessage(res.error, t) : null;
+  const offlineLine = useLeadOfflineLine(res);
+  const load = res.refresh;
 
   if (locked) return <StudyCityLock localityId={city.localityId} />;
 
-  const current = loaded?.key === dataKey ? loaded : null;
-  const rows = current?.rows ?? null;
-  const todayIso = current?.todayIso ?? toLocalDate(new Date());
+  const rows = res.data;
+  // L'alerte « sans CR depuis 3 semaines » se calcule au jour de la donnée, pas au jour de la consultation.
+  const todayIso = dayOf(res.savedAt);
   const agg = rows ? aggregate(rows.map((r) => r.unitId), new Map(rows.map((r) => [r.unitId, r])), todayIso) : null;
   const fmtAvg = (v: number | null) => (v == null ? '—' : v.toLocaleString(language));
   const scopeLabel = t('study.city.journal.scope', { city: city.localityName });
 
   const generate = async () => {
-    if (!agg || agg.meetingCount === 0 || generating) return;
+    if (!agg || agg.meetingCount === 0 || generating || !online) return;
     setGenerating(true);
     try {
       const meetings = await listLocalityMeetings(city.localityId, from, to);
@@ -549,8 +595,12 @@ function JournalTab({
       if (outcome === 'unavailable') notify(t('common.appName'), t('assemblyLife.journal.shareUnavailable'));
     } catch (e: any) {
       // Droit retiré entre-temps (fin de période, grâce échue) : verrou à la place de l'onglet.
-      if (cityJournalAccessDenied(e)) setDenied(true);
-      else notify(t('common.appName'), e?.response?.data?.message ?? t('assemblyLife.journal.failed'));
+      if (cityJournalAccessDenied(e)) {
+        setPdfDenied(true);
+        // D-HL-38 (JP 08/12, OFF-6 étape F) : un 403 JOURNAL reçu par l'export est mémorisé comme les autres
+        // (`lead.locks`) et retire aussitôt les vues gardées de la ville — hors ligne, jamais un contenu verrouillé.
+        if (me?.id) await markCityLocked(me.id, city.localityId, 'journal');
+      } else notify(t('common.appName'), e?.response?.data?.message ?? t('assemblyLife.journal.failed'));
     } finally {
       setGenerating(false);
     }
@@ -561,9 +611,11 @@ function JournalTab({
       <JournalPeriodPicker period={period} onPeriod={onPeriod} />
 
       {!!error && <ErrorBanner message={error} onRetry={load} />}
+      {!!offlineLine && <Text style={styles.muted}>{offlineLine}</Text>}
 
       {!agg ? (
-        !error && (
+        !error &&
+        online && (
           <View style={styles.loadingBox}>
             <ActivityIndicator color={colors.moss} />
           </View>
@@ -610,10 +662,11 @@ function JournalTab({
             height={44}
             onPress={() => void generate()}
             loading={generating}
-            disabled={agg.meetingCount === 0}
+            disabled={agg.meetingCount === 0 || !online}
             style={{ marginTop: 6 }}
             iconLeft={<Ionicons name="document-text-outline" size={16} color={colors.moss} />}
           />
+          {!online && <Text style={styles.muted}>{t('offline.onlineOnly')}</Text>}
         </>
       )}
     </View>
@@ -781,46 +834,45 @@ const STATUSES: (StudyMemberStatus | null)[] = [null, 'TAUGHT', 'NOT_TAUGHT', 'M
 /** §7.5 — membres de la ville, filtres statut et assemblée (le filtre d'unité vient du parent). */
 function MembersTab({
   localityId,
+  reloadKey,
   moduleId,
   overview,
   onDenied,
 }: {
   localityId: string;
+  reloadKey: number;
   moduleId: string | null;
   overview: StudyLocalityOverview | null;
-  onDenied: (d: { canSubscribe: boolean }) => void;
+  onDenied: () => void;
 }) {
   const { t, language } = useLanguage();
+  const { online } = useNetworkStatus();
   const [status, setStatus] = useState<StudyMemberStatus | null>(null);
   const [unitId, setUnitId] = useState<string | null>(null);
-  const [rows, setRows] = useState<StudyLocalityMember[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const seq = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++seq.current;
-    try {
-      const list = await listStudyLocalityMembers(localityId, {
-        status: status ?? undefined,
-        moduleId: moduleId ?? undefined,
-        unitId: unitId ?? undefined,
-      });
-      if (mine !== seq.current) return; // une réponse plus ancienne n'écrase pas la dernière
-      setRows(list);
-      setError(null);
-    } catch (e: any) {
-      if (mine !== seq.current) return;
-      const d = studyCityAccessDenied(e);
-      if (d) onDenied({ canSubscribe: d.canSubscribe });
-      else setError(studyErrorMessage(e, t));
-    }
-  }, [localityId, status, moduleId, unitId, onDenied, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
+  // D-HL-37 : une liste gardée par combinaison de filtres déjà consultée (`lead.city.{id}` · members, index LRU).
+  const fetchMembers = useCallback(
+    ({ timeout }: { timeout: number }) =>
+      listStudyLocalityMembers(
+        localityId,
+        { status: status ?? undefined, moduleId: moduleId ?? undefined, unitId: unitId ?? undefined },
+        { timeout },
+      ),
+    [localityId, status, moduleId, unitId],
   );
+  const res = useLeadResource<StudyLocalityMember[]>(
+    leadCityResource(localityId, 'members', { status, moduleId, unitId }),
+    fetchMembers,
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'city', localityId, tab: 'study' } },
+  );
+  useReloadOn(reloadKey, res.refresh, online);
+  const deniedNow = res.refused && !!studyCityAccessDenied(res.error);
+  useEffect(() => {
+    if (deniedNow) onDenied();
+  }, [deniedNow, onDenied]);
+  const rows = res.data;
+  const error = res.error && !res.data && online && !deniedNow ? cityErrorMessage(res.error, t) : null;
+  const offlineLine = useLeadOfflineLine(res);
+  const load = res.refresh;
 
   const unitOptions = useMemo(
     () => [
@@ -853,9 +905,11 @@ function MembersTab({
       )}
 
       {!!error && <ErrorBanner message={error} onRetry={load} />}
+      {!!offlineLine && <Text style={styles.muted}>{offlineLine}</Text>}
 
       {rows === null ? (
-        !error && (
+        !error &&
+        online && (
           <View style={styles.loadingBox}>
             <ActivityIndicator color={colors.moss} />
           </View>
@@ -955,43 +1009,40 @@ function monthName(month: string, t: Translate): string {
 /** §7.6 — chiffres de la période et évolution mensuelle. */
 function StatsTab({
   localityId,
+  reloadKey,
   moduleId,
   onDenied,
 }: {
   localityId: string;
+  reloadKey: number;
   moduleId: string | null;
-  onDenied: (d: { canSubscribe: boolean }) => void;
+  onDenied: () => void;
 }) {
   const { t, language } = useLanguage();
+  const { online } = useNetworkStatus();
   const [period, setPeriod] = useState<Period>('year');
-  const [stats, setStats] = useState<StudyLocalityStats | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const seq = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++seq.current;
-    setLoading(true);
-    try {
-      const s = await getStudyLocalityStats(localityId, { ...periodRange(period), moduleId: moduleId ?? undefined });
-      if (mine !== seq.current) return;
-      setStats(s);
-      setError(null);
-    } catch (e: any) {
-      if (mine !== seq.current) return;
-      const d = studyCityAccessDenied(e);
-      if (d) onDenied({ canSubscribe: d.canSubscribe });
-      else setError(studyErrorMessage(e, t));
-    } finally {
-      if (mine === seq.current) setLoading(false);
-    }
-  }, [localityId, period, moduleId, onDenied, t]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
+  // D-HL-37 : gardée par NOM de période (et non par bornes, qui glissent chaque jour) ; les bornes réellement servies
+  // s'affichent (`stats.from` / `stats.to`), avec « Données du … » hors ligne.
+  const fetchStats = useCallback(
+    ({ timeout }: { timeout: number }) =>
+      getStudyLocalityStats(localityId, { ...periodRange(period), moduleId: moduleId ?? undefined }, { timeout }),
+    [localityId, period, moduleId],
   );
+  const res = useLeadResource<StudyLocalityStats>(
+    leadCityResource(localityId, 'stats', { period, moduleId }),
+    fetchStats,
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'city', localityId, tab: 'study' } },
+  );
+  useReloadOn(reloadKey, res.refresh, online);
+  const deniedNow = res.refused && !!studyCityAccessDenied(res.error);
+  useEffect(() => {
+    if (deniedNow) onDenied();
+  }, [deniedNow, onDenied]);
+  const stats = res.data;
+  const loading = res.loading && online;
+  const error = res.error && !res.data && online && !deniedNow ? cityErrorMessage(res.error, t) : null;
+  const offlineLine = useLeadOfflineLine(res);
+  const load = res.refresh;
 
   const periods: { key: Period; label: string }[] = [
     { key: 'year', label: t('study.city.stats.periodYear') },
@@ -1009,6 +1060,7 @@ function StatsTab({
       </View>
 
       {!!error && <ErrorBanner message={error} onRetry={load} />}
+      {!!offlineLine && <Text style={styles.muted}>{offlineLine}</Text>}
 
       {loading && !stats ? (
         <View style={styles.loadingBox}>

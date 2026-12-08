@@ -14,6 +14,11 @@ import { goalName } from '@/utils/goalName';
 import { goalCategoryMeta } from '@/constants/goalCategories';
 import { fmtAmount } from '@/utils/format';
 import type { GoalLine } from '@/hooks/useGoalsData';
+import { confirmDialog } from '@/utils/dialogs';
+import { offlineFailureReason } from '@/utils/offlineErrors';
+import { useNetworkStatus } from '@/services/offline/network';
+import { offlineDateParams } from '@/services/offline/syncStatus';
+import { removeLocal, resendLocal, summaryOf, type LocalGoalsObject } from '@/services/offline/goalsLocal';
 
 /**
  * Primitives partagées des écrans Objectifs.
@@ -120,6 +125,8 @@ export function GoalLineCard({
               ? t('goals.lineSubmitted')
               : t('goals.lineDraft')}
           </Text>
+          {/* D-HL-16 (JP 07/12, lot OFF-4) : engagement saisi sur ce téléphone, pas encore accepté. */}
+          {line.pending && <PendingPill label={t('offline.goals.pending')} />}
         </View>
         {pledge?.locked && <Ionicons name="lock-closed" size={14} color={colors.ink3} />}
         <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
@@ -158,6 +165,83 @@ export function GoalLineCard({
           <Text style={[styles.pctText, over && styles.pctOver]}>{rawPct}%</Text>
         </>
       )}
+    </Card>
+  );
+}
+
+/** Pastille « En attente d'envoi » (lot OFF-4). */
+export function PendingPill({ label }: { label: string }) {
+  return (
+    <View style={styles.pendingPill}>
+      <Ionicons name="cloud-upload-outline" size={12} color={colors.earthDeep} />
+      <Text style={styles.pendingPillText}>{label}</Text>
+    </View>
+  );
+}
+
+/**
+ * RG-HL-40 (JP 07/12, lot OFF-4) — « Données du {date} » : affiché hors ligne seulement, quand l'écran montre des
+ * données gardées sur le téléphone.
+ */
+export function GoalsSavedAt({ savedAt }: { savedAt: string | null }) {
+  const { t } = useLanguage();
+  const { online } = useNetworkStatus();
+  const when = offlineDateParams(savedAt);
+  if (online || !when) return null;
+  return <Text style={styles.savedAt}>{t('offline.savedAt', { date: t('offline.dateAt', when) })}</Text>;
+}
+
+/**
+ * RG-HL-44 / D-HL-18 (JP 07/12, lot OFF-4) — écritures des objectifs faites sur CE téléphone et pas encore acceptées :
+ * « En attente d'envoi », ou « Non envoyé — {raison} » avec « Renvoyer » (même `clientId`) et « Retirer ». Jamais de
+ * perte silencieuse : un refus reste ici (et dans « Synchronisation ») jusqu'à ce que la personne le retire.
+ */
+export function GoalsLocalBlock({ items }: { items: LocalGoalsObject[] }) {
+  const { t } = useLanguage();
+  if (items.length === 0) return null;
+  const sorted = [...items].sort((a, b) => a.value.changedAt.localeCompare(b.value.changedAt));
+  const onRemove = async (clientId: string) => {
+    const ok = await confirmDialog(t('offline.goals.remove'), t('offline.goals.removeConfirm'), t('offline.goals.remove'), true);
+    if (ok) await removeLocal(clientId).catch(() => false);
+  };
+  return (
+    <Card variant="paper2" style={styles.localCard}>
+      <View style={styles.localHead}>
+        <Ionicons name="phone-portrait-outline" size={16} color={colors.mossSoft} />
+        <Text style={styles.localTitle}>{t('offline.goals.localTitle')}</Text>
+      </View>
+      {sorted.map((o) => {
+        const s = summaryOf(o);
+        const rejected = o.value.rejected;
+        return (
+          <View key={o.value.clientId} style={styles.localRow}>
+            <Text style={styles.localLabel}>{t(s.titleKey, s.params)}</Text>
+            {rejected ? (
+              <>
+                <Text style={styles.localRejected}>
+                  {t('offline.goals.notSent', { reason: offlineFailureReason(rejected, t) })}
+                </Text>
+                <View style={styles.localActions}>
+                  <Button
+                    label={t('offline.goals.resend')}
+                    variant="soft"
+                    height={36}
+                    onPress={() => void resendLocal(o.value.clientId).catch(() => undefined)}
+                  />
+                  <Button
+                    label={t('offline.goals.remove')}
+                    variant="ghost"
+                    height={36}
+                    onPress={() => void onRemove(o.value.clientId)}
+                  />
+                </View>
+              </>
+            ) : (
+              <PendingPill label={t('offline.goals.pending')} />
+            )}
+          </View>
+        );
+      })}
     </Card>
   );
 }
@@ -249,6 +333,26 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   pctOver: { color: colors.earthDeep },
+  pendingPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 99,
+    backgroundColor: colors.mossTint,
+  },
+  pendingPillText: { fontFamily: fonts.sans, fontSize: 11, fontWeight: '600', color: colors.earthDeep },
+  savedAt: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 8 },
+  localCard: { marginTop: 16, paddingHorizontal: 16, paddingVertical: 14 },
+  localHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  localTitle: { flex: 1, fontFamily: fonts.sans, fontSize: 13.5, fontWeight: '600', color: colors.ink },
+  localRow: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.hair },
+  localLabel: { fontFamily: fonts.sans, fontSize: 13, color: colors.ink2 },
+  localRejected: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.clay, marginTop: 4, lineHeight: 18 },
+  localActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
   centerBox: { alignItems: 'center', paddingTop: 80, paddingHorizontal: 24 },
   emptyBubble: {
     width: 64,

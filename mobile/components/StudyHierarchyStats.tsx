@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Card from '@/components/Card';
@@ -12,7 +12,9 @@ import {
   type StudyHierarchyStats,
   type StudyHierarchyUnit,
 } from '@/services/assemblyApi';
-import { hierarchyAccessDenied, moduleAccessDenied } from '@/services/entitlementsApi';
+import { hierarchyAccessDenied } from '@/services/entitlementsApi';
+import { getNetworkSnapshot } from '@/services/offline/network';
+import { LEAD_AGE_MID, leadStats, useLeadOfflineLine, useLeadResource } from '@/services/offline/leadCache';
 import { toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
 
@@ -34,6 +36,10 @@ import { fmtIsoDay } from '@/utils/meetingReport';
  * dont le sélecteur de période est unique — les statistiques (`/stats?from&to`) portent sur la
  * période reçue en props (avant : 1er janvier → aujourd'hui) ; la vue d'ensemble par module, elle,
  * n'a pas de période (route serveur inchangée).
+ *
+ * <p>D-HL-37 / D-HL-38 (JP 08/12, lot OFF-6) : vue d'ensemble (`studyov`, par module) et statistiques de la période
+ * (`study`) gardées à l'ouverture (`lead.stats.*`, index LRU), affichées d'abord depuis le téléphone ; un 403
+ * HIERARCHIE_SUIVI pose le verrou Caleb mémorisé.
  */
 export default function StudyHierarchyStatsBlock({
   refreshKey,
@@ -53,46 +59,55 @@ export default function StudyHierarchyStatsBlock({
   const { t, language } = useLanguage();
   const th = (k: string, o?: Record<string, unknown>) => t(`hierarchy.study.${k}`, o);
   const [moduleId, setModuleId] = useState<string | undefined>(undefined);
-  const [overview, setOverview] = useState<StudyHierarchyOverview | null>(null);
+  const ovRes = useLeadResource<StudyHierarchyOverview>(
+    leadStats('studyov', { moduleId: moduleId ?? null }),
+    ({ timeout }) => getStudyHierarchyOverview(moduleId, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'caleb' }, revalidateOnFocus: false },
+  );
   // Liste des unités d'étude du premier appel SANS `moduleId` : avec `moduleId`, le serveur ne renvoie
   // que ce module-là (`progressModules`) — les puces doivent pourtant rester pour revenir aux autres.
-  const [allModules, setAllModules] = useState<StudyHierarchyOverview['modules']>([]);
-  const [stats, setStats] = useState<StudyHierarchyStats | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [hidden, setHidden] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-
+  // D-HL-37 : lue dans la vue gardée sans module (même ressource que le premier appel).
+  const allRes = useLeadResource<StudyHierarchyOverview>(
+    leadStats('studyov', { moduleId: null }),
+    ({ timeout }) => getStudyHierarchyOverview(undefined, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'caleb' }, revalidateOnFocus: false, enabled: moduleId !== undefined },
+  );
+  const statsRes = useLeadResource<StudyHierarchyStats>(
+    leadStats('study', { from, to }),
+    ({ timeout }) => getStudyHierarchyStats(from, to, { timeout }),
+    { maxAgeMs: LEAD_AGE_MID, lru: 'stats', lock: { kind: 'caleb' }, revalidateOnFocus: false },
+  );
+  const overview = ovRes.data;
+  const stats = statsRes.data;
+  const allModules = (moduleId === undefined ? overview?.modules : allRes.data?.modules) ?? [];
+  const refreshOv = ovRes.refresh;
+  const refreshStats = statsRes.refresh;
+  const retry = () => {
+    if (!getNetworkSnapshot().netOnline) return;
+    void refreshOv();
+    void refreshStats();
+  };
+  const firstKey = useRef(refreshKey);
   useEffect(() => {
-    let active = true;
-    Promise.all([getStudyHierarchyOverview(moduleId), getStudyHierarchyStats(from, to)])
-      .then(([o, s]) => {
-        if (!active) return;
-        setOverview(o);
-        if (moduleId === undefined) setAllModules(o.modules);
-        setStats(s);
-        setError(null);
-        setHidden(false);
-      })
-      .catch((e: any) => {
-        if (!active) return;
-        if (hierarchyAccessDenied(e)) {
-          onDenied();
-          return;
-        }
-        if (moduleAccessDenied(e)) {
-          setHidden(true);
-          return;
-        }
-        setError(e?.response?.data?.message ?? th('loadFailed'));
-      });
-    return () => {
-      active = false;
-    };
-    // `th` / `onDenied` changent à chaque rendu : la clé de rechargement suffit.
+    if (refreshKey === firstKey.current || !getNetworkSnapshot().netOnline) return;
+    void refreshOv();
+    void refreshStats();
+  }, [refreshKey, refreshOv, refreshStats]);
+  const denied = hierarchyAccessDenied(ovRes.error) !== null || hierarchyAccessDenied(statsRes.error) !== null;
+  useEffect(() => {
+    if (denied) onDenied();
+    // `onDenied` change à chaque rendu : le refus suffit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moduleId, from, to, refreshKey, retryKey]);
+  }, [denied]);
+  const offlineLine = useLeadOfflineLine(overview && stats ? ovRes : { data: null, savedAt: null });
+  const anyError = ovRes.error ?? statsRes.error;
+  const error =
+    anyError && !denied && (!overview || !stats) && !offlineLine
+      ? ((anyError as any)?.response?.data?.message ?? th('loadFailed'))
+      : null;
 
-  if (hidden) return null;
+  // Refus d'un autre module (ministère sans STUDY) : bloc masqué, comme avant.
+  if ((ovRes.refused || statsRes.refused) && !denied) return null;
 
   // Puces : la liste complète ; module affiché : celui que le serveur a renvoyé pour `moduleId`.
   const modules = allModules.length > 0 ? allModules : overview?.modules ?? [];
@@ -111,10 +126,11 @@ export default function StudyHierarchyStatsBlock({
         <Text style={styles.blockTitle}>{t('study.tile.title')}</Text>
       </View>
 
-      {!!error && <ErrorBanner message={error} onRetry={() => setRetryKey((k) => k + 1)} />}
+      {!!error && <ErrorBanner message={error} onRetry={retry} />}
+      {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
 
       {!overview || !stats ? (
-        !error && (
+        !error && !offlineLine && (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.moss} />
           </View>
@@ -225,6 +241,7 @@ const styles = StyleSheet.create({
   blockHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
   blockTitle: { fontFamily: fonts.sans, fontSize: 13, fontWeight: '700', color: colors.ink },
   loading: { paddingVertical: 18, alignItems: 'center' },
+  savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.clay, marginTop: 4 },
   sectionLabel: {
     fontFamily: fonts.mono,
     fontSize: 10.5,

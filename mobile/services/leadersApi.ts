@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
 import type { ModuleRole } from '@/services/authApi';
 
@@ -71,8 +72,9 @@ export interface LeaderHierarchyResponse {
   supervisor?: LeaderHierarchyNode | null;
 }
 
-export async function fetchLeaderHierarchy(): Promise<LeaderHierarchyResponse> {
-  const { data } = await apiClient.get<LeaderHierarchyResponse>('/api/church/leaders/hierarchy');
+export async function fetchLeaderHierarchy(config?: AxiosRequestConfig): Promise<LeaderHierarchyResponse> {
+  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+  const { data } = await apiClient.get<LeaderHierarchyResponse>('/api/church/leaders/hierarchy', config);
   return { ...data, roots: data?.roots ?? [] };
 }
 
@@ -83,8 +85,8 @@ export async function fetchLeaderHierarchy(): Promise<LeaderHierarchyResponse> {
  * <p>J-4 (14/09) : ces assemblées étaient embarquées dans la réponse Hiérarchie, qu'elles
  * étaient seules à colorer de géographique. Elles ont leur endpoint et leur écran.
  */
-export async function fetchUnassignedUnits(): Promise<HierarchyUnitView[]> {
-  const { data } = await apiClient.get<HierarchyUnitView[]>('/api/church/leaders/units/unassigned');
+export async function fetchUnassignedUnits(config?: AxiosRequestConfig): Promise<HierarchyUnitView[]> {
+  const { data } = await apiClient.get<HierarchyUnitView[]>('/api/church/leaders/units/unassigned', config);
   return data ?? [];
 }
 
@@ -202,8 +204,8 @@ function normalizeOverview(data: Partial<SupervisionOverview> | null | undefined
 }
 
 /** `GET /api/church/leaders/me/supervision` — tout compte authentifié (RG-HIE-31). */
-export async function fetchSupervisionOverview(): Promise<SupervisionOverview> {
-  const { data } = await apiClient.get<SupervisionOverview>(`${SUPERVISION_BASE}/supervision`);
+export async function fetchSupervisionOverview(config?: AxiosRequestConfig): Promise<SupervisionOverview> {
+  const { data } = await apiClient.get<SupervisionOverview>(`${SUPERVISION_BASE}/supervision`, config);
   return normalizeOverview(data);
 }
 

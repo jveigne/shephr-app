@@ -1410,7 +1410,6 @@
       "unarchive": "Désarchiver",
       "deleteConfirm": "Supprimer {{name}} ?",
       "saved": "Personne enregistrée",
-      "created": "Personne ajoutée",
       "deleted": "Personne supprimée",
       "manageCount": "Personnes sans l'application ({{count}})",
       "editTitle": "Modifier la personne",
@@ -1455,9 +1454,7 @@
       "SERVICE_UNAVAILABLE": "Le service est momentanément indisponible. Réessayez dans un instant.",
       "MODULE_ACCESS_DENIED": "Le module Évènements n'est plus accessible pour votre ministère.",
       "eventGone": "Cet évènement n'existe plus : il a peut-être été supprimé.",
-      "actionDenied": "Vous n'avez pas, ou plus, le droit de faire cette opération sur cet évènement.",
-      "planDenied": "Vous ne pouvez pas programmer d'évènement à cet endroit : il n'est pas dans votre périmètre.",
-      "notFoundOnEdit": "L'évènement, son type ou son lieu de rattachement n'existe plus. Rouvrez l'évènement."
+      "actionDenied": "Vous n'avez pas, ou plus, le droit de faire cette opération sur cet évènement."
     },
     "declare": {
       "kicker": "Évangélisation",
@@ -1492,11 +1489,6 @@
       "submit": "Enregistrer",
       "footnote": "Votre action compte dès son enregistrement, sans validation. Sans réseau, elle est gardée sur votre téléphone et envoyée dès le retour de la connexion.",
       "successTitle": "Action enregistrée 🙏",
-      "successFor": "Elle est enregistrée pour {{name}}.",
-      "successQueued": "Pas de réseau pour l'instant : elle est gardée sur votre téléphone et partira d'elle-même dès le retour de la connexion.",
-      "successQueuedSlow": "Le serveur n'a pas répondu à temps : elle est gardée sur votre téléphone et sera renvoyée d'elle-même, sans risque de doublon.",
-      "successQueuedSession": "Votre session a expiré : elle est gardée sur votre téléphone et partira dès que vous vous serez reconnecté.",
-      "successQueuedDeferred": "L'envoi n'a pas abouti pour l'instant : elle est gardée sur votre téléphone et sera renvoyée d'elle-même.",
       "another": "Déclarer une autre action",
       "finish": "Terminer"
     },
@@ -1509,13 +1501,9 @@
       "countedHint": "Sont comptées les actions réalisées d'un type évangélique.",
       "rejectedTitle": "Non enregistrées",
       "rejected": "Refusée",
-      "dismiss": "Retirer",
       "pendingTitle_one": "{{count}} en attente de synchro",
       "pendingTitle_other": "{{count}} en attente de synchro",
       "pending": "En attente de synchro",
-      "pendingSessionExpired": "Session expirée : reconnectez-vous pour l'envoyer.",
-      "pendingModuleDenied": "Le module Évènements n'est plus accessible : elle partira s'il est réactivé.",
-      "pendingRetrying": "L'envoi n'a pas encore abouti : nouvel essai automatique.",
       "syncNow": "Envoyer maintenant",
       "savedTitle": "Enregistrées",
       "empty": "Vous n'avez encore déclaré ni programmé aucune action.",
@@ -1651,17 +1639,13 @@
       "readOnly": "Lecture seule : vous ne pouvez pas modifier cet évènement.",
       "markDone": "Marquer comme réalisé",
       "markDoneIntro": "Saisissez ce qui s’est passé — tout est facultatif. Un champ laissé vide garde sa valeur.",
-      "markedDone": "Évènement marqué comme réalisé.",
       "notYetHeld": "Disponible à partir de la date de l’évènement.",
       "cancel": "Annuler l'évènement",
       "cancelTitle": "Annuler l'évènement ?",
       "cancelConfirm": "Il restera visible dans l'historique, marqué « Annulé ». Cette opération est définitive.",
-      "cancelled": "Évènement annulé.",
       "deleteTitle": "Supprimer l'évènement ?",
       "deleteConfirm": "Il disparaîtra de l’agenda et de la liste.",
       "deleteConfirmCounted": "Il disparaîtra de l’agenda et sera retiré des statistiques.",
-      "deleted": "Évènement supprimé.",
-      "updated": "Modifications enregistrées.",
       "flag": "Marquer « à vérifier »",
       "unflag": "Retirer « à vérifier »",
       "flagged": "Marqué « à vérifier ».",
@@ -1983,7 +1967,13 @@
       "STUDY_HISTORY_DUPLICATE_PERSON": "Une même personne a deux notes pour la même leçon.",
       "STUDY_SESSION_NOT_HISTORICAL": "Seule une séance saisie dans l'historique peut être supprimée.",
       "GUEST_NOT_IN_ASSEMBLY": "Cette personne n'appartient pas à cette assemblée.",
-      "GUEST_ARCHIVED": "Cette personne est archivée."
+      "GUEST_ARCHIVED": "Cette personne est archivée.",
+      "STUDY_OFFLINE_INVALID_ITEM": "Données envoyées incomplètes.",
+      "STUDY_OFFLINE_DATE_INVALID": "Date de réunion refusée : vérifiez la date et l'heure du téléphone.",
+      "STUDY_OFFLINE_SESSION_DELETED": "La séance a été annulée ou supprimée par un dirigeant.",
+      "STUDY_OFFLINE_SESSION_MISMATCH": "Cette copie ne correspond pas à la séance indiquée.",
+      "STUDY_OFFLINE_DEFERRED": "Une autre séance est encore ouverte dans l'assemblée : envoi quand la vôtre sera terminée.",
+      "STUDY_OFFLINE_NOT_PENDING": "Cette séance n'est plus à confirmer."
     },
     "language": {
       "FR": "FR",
@@ -2121,7 +2111,63 @@
     "deleteHistoricalConfirm": "Supprimer la séance historique de la leçon {{lesson}} ? Les notes saisies seront supprimées.",
     "historicalDeleted": "Séance historique supprimée",
     "withoutAppBadge": "Sans l'application",
-    "withoutAppSection": "Sans l'application"
+    "withoutAppSection": "Sans l'application",
+    "offline": {
+      "pickLesson": "Choisir la leçon",
+      "pickLessonHint": "La séance n'apparaît pas ? Choisissez la leçon annoncée par votre dirigeant : vos réponses seront rattachées à la séance de ce jour.",
+      "nextLesson": "Leçon suivante",
+      "meetingDate": "Réunion du {{date}}",
+      "memberStartCorrection": "Passer à la correction",
+      "memberStartCorrectionConfirm": "Votre dirigeant a annoncé la correction ? Vos réponses ne pourront plus être modifiées.",
+      "stopAfter": "Jusqu'à quelle question la séance est-elle allée ?",
+      "closeCopy": "Terminer",
+      "provisional": "Note provisoire : {{score}} / {{max}}",
+      "provisionalHint": "Calculée sur ce téléphone. La note officielle arrivera après la synchronisation.",
+      "serverScore": "Note enregistrée : {{score}} / {{max}}",
+      "waiting": "En attente de synchronisation",
+      "synced": "Synchronisé",
+      "savedLocally": "Enregistré sur le téléphone",
+      "ignored_one": "{{count}} réponse hors de la séance n'a pas été comptée.",
+      "ignored_other": "{{count}} réponses hors de la séance n'ont pas été comptées.",
+      "myOfflineTitle": "Mes séances sur ce téléphone",
+      "unconfirmedTitle": "Séances déclarées par les membres",
+      "unconfirmedHint": "Des membres ont répondu sans réseau à une leçon que votre téléphone n'a pas envoyée. Confirmez si la séance a bien eu lieu, sinon supprimez-la.",
+      "unconfirmedBadge": "À confirmer",
+      "offlineBadge": "Hors ligne",
+      "copies_one": "{{count}} copie",
+      "copies_other": "{{count}} copies",
+      "confirm": "Confirmer",
+      "confirmDone": "Séance confirmée",
+      "delete": "Supprimer",
+      "deleteConfirm": "Supprimer cette séance et les copies des membres ?",
+      "deleted": "Séance supprimée",
+      "leaderOfflineNotice": "Hors ligne : la séance est sur votre téléphone. Les membres choisissent la même leçon sur le leur ; tout sera rassemblé à la synchronisation.",
+      "oneSessionPerDay": "Sans réseau, une seule séance par leçon et par jour. Ouvrir celle d'aujourd'hui ?",
+      "alreadyOpenOffline": "Une séance est déjà en cours dans cette assemblée ({{lesson}}). Terminez-la d'abord.",
+      "openCurrent": "Ouvrir la séance en cours",
+      "cancelNeedsNetwork": "Cette séance a déjà été envoyée : l'annuler demande du réseau.",
+      "paperOfflineHint": "Les notes seront envoyées avec la séance.",
+      "noPackage": "Le Message de Bertoua n'est pas encore sur ce téléphone. Ouvrez l'application une fois avec du réseau pour le télécharger.",
+      "answersFrozen": "Correction commencée : vos réponses sont figées.",
+      "lessonsTitle": "Leçons de l'assemblée",
+      "offlineCopy": "Copie faite sur ce téléphone",
+      "rangeAll": "Toute la leçon",
+      "paperTitle": "Copies papier",
+      "paperScorePlaceholder": "Note",
+      "paperInvalid": "Note invalide : un nombre entre 0 et {{max}}, deux décimales au plus.",
+      "paperNoPeople": "La liste des personnes de l'assemblée n'est pas encore sur ce téléphone.",
+      "paperSave": "Enregistrer",
+      "paperRemove": "Retirer",
+      "notFound": "Cette séance n'est plus sur ce téléphone.",
+      "rejected": "Non synchronisé : {{reason}}",
+      "mySessionTitle": "Ma copie",
+      "pilotTitle": "Séance sur ce téléphone",
+      "statusAnswering": "Réponses ouvertes",
+      "statusCorrecting": "Correction",
+      "statusClosed": "Terminée",
+      "downloading": "Téléchargement en cours…",
+      "unknownLesson": "Leçon inconnue sur ce téléphone"
+    }
   },
   "offers": {
     "learnMore": "En savoir plus",
@@ -2248,6 +2294,216 @@
       "notFound": "Cet enseignement n'est plus disponible.",
       "offline": "Connexion impossible, et ce contenu n'a pas encore été ouvert sur cet appareil.",
       "loadFailed": "Impossible de charger l'avancement."
+    }
+  },
+  "offline": {
+    "banner": {
+      "syncing": "Synchronisation…",
+      "pending_one": "Hors ligne — {{count}} modification en attente de synchronisation",
+      "pending_other": "Hors ligne — {{count}} modifications en attente de synchronisation",
+      "dataFrom": "Hors ligne — données du {{date}}",
+      "noData": "Hors ligne — aucune donnée enregistrée sur ce téléphone",
+      "sessionExpired": "Session expirée — reconnectez-vous pour envoyer vos modifications",
+      "rejected_one": "{{count}} modification non synchronisée — voir le détail",
+      "rejected_other": "{{count}} modifications non synchronisées — voir le détail",
+      "pendingOnline_one": "{{count}} modification en attente d'envoi",
+      "pendingOnline_other": "{{count}} modifications en attente d'envoi"
+    },
+    "dateAt": "{{date}} à {{time}}",
+    "onlineOnly": "Disponible avec du réseau",
+    "onlineOnlyHint": "Cette action a besoin du réseau. Réessayez quand la connexion revient.",
+    "savedAt": "Données du {{date}}",
+    "events": {
+      "kinds": {
+        "declare": "Action déclarée — {{type}} ({{date}})",
+        "plan": "Évènement programmé — {{type}} ({{date}})",
+        "update": "Modification — {{title}}",
+        "done": "Marqué réalisé — {{title}}",
+        "cancel": "Annulation — {{title}}",
+        "delete": "Suppression — {{title}}",
+        "values": "Chiffres non appliqués — {{title}}"
+      },
+      "saved": "Enregistré sur ce téléphone — envoi dès qu'il y a du réseau.",
+      "pending": "En attente d'envoi",
+      "pendingEdit": "Modification en attente d'envoi",
+      "pendingDone": "Réalisé — en attente d'envoi",
+      "pendingCancel": "Annulation en attente d'envoi",
+      "pendingDelete": "Suppression en attente d'envoi",
+      "notSent": "Non envoyé — {{reason}}",
+      "resend": "Renvoyer",
+      "remove": "Retirer",
+      "notYetSent": "Possible une fois cette action envoyée.",
+      "errors": {
+        "EVENT_ALREADY_DONE": "Déjà marqué réalisé par ailleurs : vos chiffres n'ont pas été appliqués."
+      }
+    },
+    "assembly": {
+      "kinds": {
+        "guest": "Personne sans l'application — {{name}}",
+        "meetingCreate": "Compte rendu — {{unit}} ({{date}})",
+        "meetingUpdate": "Modification du CR — {{unit}} ({{date}})",
+        "meetingDelete": "Suppression du CR — {{unit}} ({{date}})",
+        "meetingGuests": "Personnes non cochées — {{unit}} ({{date}})"
+      },
+      "localDraft": "Enregistré sur ce téléphone — pas encore envoyé",
+      "guestPending": "(en attente)",
+      "guestSaved": "Enregistré sur ce téléphone — envoi dès qu'il y a du réseau.",
+      "notSent": "Non envoyé — {{reason}}",
+      "resend": "Renvoyer",
+      "remove": "Abandonner ma version",
+      "removeGuest": "Retirer",
+      "conflict": "Ce compte rendu a été modifié par ailleurs depuis votre modification.",
+      "useServer": "Reprendre la version du serveur",
+      "keepMine": "Garder ma version",
+      "progressStale": "Avancement du serveur — vos comptes rendus en attente n'y sont pas encore comptés.",
+      "errors": {
+        "MEETING_CHANGED_SINCE": "Modifié par ailleurs depuis : rien n'a été écrasé.",
+        "MEETING_DELETED": "Ce compte rendu a été supprimé.",
+        "MEETING_CLIENT_ID_CONFLICT": "Envoi incohérent, refusé par le serveur.",
+        "GUEST_CLIENT_ID_CONFLICT": "Envoi incohérent, refusé par le serveur."
+      }
+    },
+    "goals": {
+      "kinds": {
+        "pledge": "Objectif — {{category}} ({{year}})",
+        "progressAdd": "Avancement — {{category}} ({{date}})",
+        "progressUpdate": "Correction d'avancement — {{category}}",
+        "progressDelete": "Suppression d'avancement — {{category}}",
+        "submit": "Soumission de mes objectifs ({{year}})"
+      },
+      "saved": "Enregistré sur ce téléphone — envoi dès qu'il y a du réseau.",
+      "pending": "En attente d'envoi",
+      "submittedPending": "Soumis — en attente d'envoi",
+      "sending": "Envoi en cours — modification possible après la réponse du serveur.",
+      "notSent": "Non envoyé — {{reason}}",
+      "resend": "Renvoyer",
+      "remove": "Retirer",
+      "localTitle": "Modifications faites sur ce téléphone",
+      "removeConfirm": "Retirer définitivement cette modification de ce téléphone ?",
+      "errors": {
+        "PROGRESS_CLIENT_ID_CONFLICT": "Envoi incohérent, refusé par le serveur.",
+        "PROGRESS_AMOUNT_REQUIRED": "Saisissez une valeur pour cette catégorie.",
+        "PROGRESS_COUNT_REQUIRED": "Saisissez une valeur pour cette catégorie."
+      }
+    },
+    "care": {
+      "kinds": {
+        "note": "Note — {{name}}",
+        "status": "Statut — {{name}} : {{status}}"
+      },
+      "pending": "Modification en attente d'envoi",
+      "historyOnline": "L'historique et les présences demandent le réseau.",
+      "notSent": "Non envoyé — {{reason}}",
+      "notSentShort": "Non envoyé — ouvrir la fiche",
+      "resend": "Renvoyer",
+      "remove": "Retirer",
+      "notOnPhone": "Cette fiche n'est pas encore sur ce téléphone. Réessayez avec du réseau.",
+      "listNotOnPhone": "Les fiches ne sont pas encore sur ce téléphone. Réessayez avec du réseau."
+    },
+    "teaching": {
+      "kinds": {
+        "progress": "Lecture — {{chapter}}"
+      },
+      "pending": "Avancement en attente d'envoi",
+      "notSent": "Non envoyé — {{reason}}",
+      "notSentShort": "Avancement non envoyé — ouvrir le chapitre",
+      "resend": "Renvoyer",
+      "remove": "Retirer"
+    },
+    "documents": {
+      "availableOffline": "Lisible hors ligne",
+      "listFrom": "Hors ligne — liste du {{date}}"
+    },
+    "lead": {
+      "notOnPhone": "Pas encore enregistré sur ce téléphone — disponible avec du réseau.",
+      "rightUnknown": "Vos droits n'ont pas encore été vérifiés sur ce téléphone — disponible avec du réseau.",
+      "pendingNotCounted": "Vos saisies en attente d'envoi n'y sont pas encore comptées.",
+      "listFrom": "Hors ligne — liste du {{date}}"
+    },
+    "screen": {
+      "title": "Synchronisation",
+      "lastSync": "Dernière mise à jour complète : {{date}}",
+      "never": "Jamais mis à jour sur ce téléphone",
+      "updateNow": "Mettre à jour maintenant",
+      "updating": "Mise à jour…",
+      "needsNetwork": "Une connexion est nécessaire pour mettre à jour.",
+      "sessionExpired": "Votre session a expiré. Reconnectez-vous avec le même compte : vos modifications partiront ensuite.",
+      "signIn": "Se reconnecter",
+      "pendingTitle": "En attente d'envoi",
+      "pendingEmpty": "Tout est envoyé.",
+      "waitingReason": "Nouvel essai prévu — {{reason}}",
+      "rejectedTitle": "Non synchronisé",
+      "rejectedHint": "Le serveur a refusé ces modifications. Elles restent ici pour que vous puissiez les lire : elles n'ont pas été enregistrées.",
+      "reason": "Raison : {{reason}}",
+      "dismiss": "Retirer",
+      "dismissConfirm": "Retirer cette modification de la liste ? Elle ne sera jamais envoyée."
+    },
+    "storage": {
+      "title": "Stockage",
+      "used": "Espace utilisé par Shephr hors ligne : {{size}}",
+      "modules": {
+        "study": "Le Message de Bertoua",
+        "events": "Évènements",
+        "assembly": "Vie d'assemblée",
+        "goals": "Objectifs",
+        "care": "Suivi pastoral",
+        "teaching": "Enseignement",
+        "documents": "Documents",
+        "pilot": "Pilotage (hiérarchie, structure, membres)",
+        "system": "Envois en attente et réglages"
+      },
+      "moduleLine": "{{module}} : {{size}}",
+      "pdfLine_one": "{{count}} document lisible hors ligne — {{size}}",
+      "pdfLine_other": "{{count}} documents lisibles hors ligne — {{size}}",
+      "free": "Espace libre du téléphone : {{size}}",
+      "freeUnknown": "Espace libre du téléphone : inconnu",
+      "level": {
+        "normal": "Le hors ligne garde jusqu'à {{size}} de documents et de cours.",
+        "reduced": "Espace faible : plus aucun préchargement de cours ; documents et cours déjà gardés limités à {{size}}.",
+        "minimal": "Espace très faible : seul l'essentiel est gardé (Message de Bertoua, saisies, listes).",
+        "unknown": "Le hors ligne garde jusqu'à {{size}} de documents et de cours."
+      },
+      "pausedUntil": "Préchargement des cours suspendu jusqu'au {{date}}.",
+      "freeAction": "Libérer l'espace",
+      "freeTitle": "Libérer l'espace ?",
+      "freeConfirm": "Les documents lus, les cours préchargés et les détails consultés seront retirés de ce téléphone. Vos saisies en attente et le Message de Bertoua sont gardés.",
+      "freed": "{{size}} libérés.",
+      "measuring": "Calcul…",
+      "pdfEvicted": "Ce document a été retiré du téléphone pour libérer de l'espace. Reconnectez-vous au réseau pour l'ouvrir.",
+      "units": {
+        "kb": "{{value}} Ko",
+        "mb": "{{value}} Mo",
+        "gb": "{{value}} Go"
+      },
+      "errors": {
+        "OFFLINE_DISK_READ": "Lecture du téléphone impossible pour l'instant — nouvel essai automatique."
+      }
+    },
+    "logout": {
+      "pendingWarning_one": "{{count}} modification n'est pas encore envoyée. Elle partira à votre prochaine connexion avec ce compte ; si un autre compte se connecte sur ce téléphone, elle sera perdue. Se déconnecter ?",
+      "pendingWarning_other": "{{count}} modifications ne sont pas encore envoyées. Elles partiront à votre prochaine connexion avec ce compte ; si un autre compte se connecte sur ce téléphone, elles seront perdues. Se déconnecter ?"
+    },
+    "kinds": {
+      "studyCopy": "Ma copie — {{lesson}} ({{date}})",
+      "studyPilot": "Séance — {{lesson}} ({{date}})",
+      "studyCatchUp": "Rattrapage — {{lesson}}",
+      "studyAnswers": "Réponses non enregistrées — {{lesson}} ({{date}})",
+      "studyPaperCopies": "Copies papier non enregistrées — {{lesson}} ({{date}})"
+    },
+    "errors": {
+      "generic": "Le serveur a refusé cette modification.",
+      "INVALID_REQUEST": "Modification illisible par le serveur.",
+      "SERVICE_UNAVAILABLE": "Serveur momentanément indisponible.",
+      "INTERNAL_ERROR": "Erreur du serveur, un nouvel essai est prévu.",
+      "network": "Pas de réseau.",
+      "sessionExpired": "Session expirée.",
+      "OFFLINE_WAITING_DEPENDENCY": "En attente d'un autre envoi.",
+      "OFFLINE_DEPENDENCY_REJECTED": "Un élément dont elle dépend a été refusé.",
+      "RESOURCE_NOT_FOUND": "L'élément n'existe plus sur le serveur.",
+      "UNAUTHORIZED_ACCESS": "Vous n'avez plus le droit de faire cette modification.",
+      "INVALID_SCOPE": "Le lieu de rattachement n'est plus valide.",
+      "INVALID_PERIOD": "La période n'est pas valide.",
+      "MODULE_ACCESS_DENIED": "Accès refusé par le serveur (module ou offre)."
     }
   }
 }

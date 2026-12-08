@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import {
   listAssemblyLocalities,
   listStudyLocalities,
@@ -83,4 +84,67 @@ export async function loadCityFollowUp(hasAssembly: boolean): Promise<CityEntry[
     journal.status === 'fulfilled' ? journal.value : [],
     teaching.status === 'fulfilled' ? teaching.value : [],
   );
+}
+
+// ─── D-HL-37 (JP 08/12, lot OFF-6) : lecture locale d'abord (`lead.home.cities`) ────────────────
+
+/**
+ * Les trois listes brutes gardées sous `lead.home.cities` (la fusion `mergeCities` est refaite à l'affichage : c'est une
+ * réunion de listes du serveur, aucun chiffre n'est recalculé). Garder les parties permet à une liste en panne de
+ * conserver SA partie (cas L12) sans jamais remettre un `entitled` à null.
+ */
+export interface CityParts {
+  study: StudyLocalitySummary[];
+  journal: AssemblyLocality[];
+  teaching: AssemblyLocality[];
+}
+
+export function citiesFromParts(parts: CityParts | null | undefined): CityEntry[] {
+  if (!parts) return [];
+  return mergeCities(parts.study ?? [], parts.journal ?? [], parts.teaching ?? []);
+}
+
+/** Pas de réponse, jeton refusé (401 / 403 sans code), 429, 5xx : la liste garde sa partie connue. */
+function isKeepFailure(e: unknown): boolean {
+  const res = (e as { response?: { status?: unknown; data?: { error?: unknown } } } | null)?.response;
+  const s = typeof res?.status === 'number' ? res.status : null;
+  if (s === null || s === 401 || s === 429 || s >= 500) return true;
+  return s === 403 && typeof res?.data?.error !== 'string';
+}
+
+/**
+ * D-HL-37 (JP 08/12) — lit les trois listes ; une liste en échec de transport garde la partie de `previous`, une liste
+ * refusée par le serveur (4xx à code) devient vide (comportement d'avant). `answered` : au moins une réponse 200 (sinon
+ * rien ne doit être écrit) ; `failure` : le premier échec « à retenter » (la tâche le relève après écriture).
+ */
+export async function fetchCityParts(
+  hasAssembly: boolean,
+  previous: CityParts | null | undefined,
+  config?: AxiosRequestConfig,
+): Promise<{ parts: CityParts; answered: boolean; failure: unknown | null }> {
+  const [study, journal, teaching] = await Promise.allSettled([
+    listStudyLocalities(config),
+    hasAssembly ? listAssemblyLocalities(config) : Promise.resolve<AssemblyLocality[] | null>(null),
+    listTeachingLocalities(config),
+  ]);
+  let answered = false;
+  let failure: unknown | null = null;
+  function part<T>(r: PromiseSettledResult<T[] | null>, prev: T[] | undefined): T[] {
+    if (r.status === 'fulfilled') {
+      if (r.value === null) return [];
+      answered = true;
+      return r.value;
+    }
+    if (isKeepFailure(r.reason)) {
+      failure = failure ?? r.reason;
+      return prev ?? [];
+    }
+    return [];
+  }
+  const parts: CityParts = {
+    study: part(study, previous?.study),
+    journal: part(journal, previous?.journal),
+    teaching: part(teaching, previous?.teaching),
+  };
+  return { parts, answered, failure };
 }
