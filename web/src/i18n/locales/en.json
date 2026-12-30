@@ -2654,7 +2654,7 @@
     "resentNotice": "If a matching account has an email address, a new code has just been sent to it. Previous codes no longer work.",
     "validity": "It is valid for {{minutes}} minutes. Remember to check your spam folder.",
     "changeEmail": "Change",
-    "codeLabel": "Code received by email",
+    "codeLabel": "6-digit code",
     "codePlaceholder": "000000",
     "newPassword": "New password",
     "confirmPassword": "Confirm password",
@@ -2678,7 +2678,14 @@
       "NETWORK": "Server unreachable. Check your connection and try again.",
       "UNKNOWN": "Something went wrong, please try again."
     },
-    "noEmail": "No email address? Ask your supervisor for a new password."
+    "noEmail": "Message the administrator on WhatsApp: they will send you a code to enter here.",
+    "noEmailTitle": "No email address?",
+    "askWhatsapp": "Ask for a code on WhatsApp",
+    "haveCode": "I already have a code",
+    "handedNotice": "Enter the code the administrator sent you. It is valid for 24 hours and works only once.",
+    "whatsappText": "Hello, I forgot my Shephr password and I have no email address. My username is: {{identifier}}. Could you send me a code? My name and assembly: ",
+    "whatsappTextNoId": "Hello, I forgot my Shephr password and I have no email address. Could you send me a code? My name and assembly: ",
+    "enterNewCode": "Enter the new code I received"
   },
   "notifications": {
     "ok": "OK",

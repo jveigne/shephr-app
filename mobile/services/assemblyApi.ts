@@ -333,9 +333,16 @@ export async function listAssemblyMembers(unitId: string): Promise<AssemblyMembe
   return data;
 }
 
+/** Mirrors com.excellence.back.org.leadership.CoLeaderRole — ce que fait la personne dans l'assemblée (facultatif). */
+export const APPOINT_ROLES = ['FRACTION_DU_PAIN', 'MESSAGE', 'ASPECTS_PRATIQUES', 'AUTRE'] as const;
+export type AppointRole = (typeof APPOINT_ROLES)[number];
+
 /** JP 29/12 : un dirigeant nomme dirigeant un membre de son assemblée (à la suite des autres). */
-export async function appointAssemblyLeader(unitId: string, userId: string): Promise<void> {
-  await apiClient.post(`/api/church/org/assemblies/${unitId}/co-leaders`, { userId });
+export async function appointAssemblyLeader(
+  unitId: string,
+  body: { userId: string; coRole?: AppointRole; coRoleLabel?: string },
+): Promise<void> {
+  await apiClient.post(`/api/church/org/assemblies/${unitId}/co-leaders`, body);
 }
 
 const STOP_REPORT_CODES = [

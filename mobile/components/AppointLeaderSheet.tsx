@@ -1,11 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
+import Chip from '@/components/Chip';
+import Field from '@/components/Field';
+import Label from '@/components/Label';
 import SelectField from '@/components/SelectField';
 import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { appointAssemblyLeader, listAssemblyMembers, type AssemblyMember, type AssemblyUnit } from '@/services/assemblyApi';
+import {
+  APPOINT_ROLES,
+  appointAssemblyLeader,
+  listAssemblyMembers,
+  type AppointRole,
+  type AssemblyMember,
+  type AssemblyUnit,
+} from '@/services/assemblyApi';
 import { useNetworkStatus } from '@/services/offline/network';
 import { confirmDialog, notify } from '@/utils/dialogs';
 
@@ -21,7 +31,11 @@ export default function AppointLeaderSheet({ unit, onClose, onDone }: { unit: As
   const [members, setMembers] = useState<Choice[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [pick, setPick] = useState<Choice | null>(null);
+  const [role, setRole] = useState<AppointRole | null>(null);
+  const [roleLabel, setRoleLabel] = useState('');
   const [sending, setSending] = useState(false);
+  const label = roleLabel.trim();
+  const labelMissing = role === 'AUTRE' && !label;
 
   useEffect(() => {
     let alive = true;
@@ -38,7 +52,7 @@ export default function AppointLeaderSheet({ unit, onClose, onDone }: { unit: As
   }, [unit.id]);
 
   const onSubmit = async () => {
-    if (!pick) return;
+    if (!pick || labelMissing) return;
     const ok = await confirmDialog(
       t('assemblyLife.appoint.title'),
       t('assemblyLife.appoint.confirm', { name: pick.name, unit: unit.name }),
@@ -47,7 +61,11 @@ export default function AppointLeaderSheet({ unit, onClose, onDone }: { unit: As
     if (!ok) return;
     setSending(true);
     try {
-      await appointAssemblyLeader(unit.id, pick.id);
+      await appointAssemblyLeader(unit.id, {
+        userId: pick.id,
+        coRole: role ?? undefined,
+        coRoleLabel: role === 'AUTRE' ? label : undefined,
+      });
       onDone();
     } catch (e: any) {
       notify(
@@ -60,8 +78,9 @@ export default function AppointLeaderSheet({ unit, onClose, onDone }: { unit: As
   };
 
   return (
-    <View style={styles.backdrop}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.backdrop}>
       <Card style={styles.sheet}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>{t('assemblyLife.appoint.title')}</Text>
         <Text style={styles.hint}>{t('assemblyLife.appoint.hint')}</Text>
         {failed ? (
@@ -71,27 +90,53 @@ export default function AppointLeaderSheet({ unit, onClose, onDone }: { unit: As
         ) : members.length === 0 ? (
           <Text style={styles.hint}>{t('assemblyLife.appoint.none')}</Text>
         ) : (
-          <SelectField label={t('assemblyLife.appoint.person')} options={members} pick={pick} onChange={setPick} inline />
+          <>
+            <SelectField label={t('assemblyLife.appoint.person')} options={members} pick={pick} onChange={setPick} inline />
+            <Label style={styles.roleTitle}>{t('assemblyLife.appoint.role')}</Label>
+            <View style={styles.chips}>
+              {APPOINT_ROLES.map((r) => (
+                <Chip
+                  key={r}
+                  label={t(`assemblyLife.appoint.roles.${r}`)}
+                  selected={role === r}
+                  onPress={() => setRole(role === r ? null : r)}
+                />
+              ))}
+            </View>
+            {role === 'AUTRE' && (
+              <Field
+                value={roleLabel}
+                onChangeText={setRoleLabel}
+                maxLength={80}
+                placeholder={t('assemblyLife.appoint.roleOther')}
+              />
+            )}
+          </>
         )}
+        </ScrollView>
         <View style={styles.actions}>
           <Button label={t('common.cancel')} variant="ghost" onPress={onClose} height={46} style={{ flex: 1 }} />
           <Button
             label={t('assemblyLife.appoint.submit')}
             onPress={onSubmit}
             loading={sending}
-            disabled={sending || !pick || !net.online}
+            disabled={sending || !pick || labelMissing || !net.online}
             height={46}
             style={{ flex: 1 }}
           />
         </View>
       </Card>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(20,18,14,0.45)' },
-  sheet: { padding: 18, gap: 10 },
+  sheet: { padding: 18, maxHeight: '90%' },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  content: { gap: 10 },
+  roleTitle: { marginTop: 6 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   title: { fontFamily: fonts.serif, fontSize: 21, color: colors.ink },
   hint: { fontFamily: fonts.sans, fontSize: 13, color: colors.ink3, lineHeight: 18 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 8 },

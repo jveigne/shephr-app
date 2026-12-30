@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon } from '../components/Icon';
 import { Button, Field, Input } from '../components/ui';
 import { AuthPageLayout } from '../components/AuthPageLayout';
+import { ResetCodeHelp } from '../components/ResetCodeHelp';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
 import { requestPasswordReset, resetPassword } from '../services/passwordResetApi';
@@ -47,6 +48,7 @@ export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const identifier = searchParams.get('identifier') ?? '';
   const navState = (location.state ?? {}) as ResetPasswordLocationState;
+  const handed = navState.handed === true;
 
   const [validityMinutes, setValidityMinutes] = useState(() =>
     positiveInt(navState.codeValidityMinutes, DEFAULT_VALIDITY_MINUTES),
@@ -63,7 +65,7 @@ export function ResetPasswordPage() {
   const [needsNewCode, setNeedsNewCode] = useState(false);
   const [resent, setResent] = useState(false);
   const [resendAt, setResendAt] = useState(
-    () => Date.now() + positiveInt(navState.resendAfterSeconds, DEFAULT_RESEND_AFTER_SECONDS) * 1000,
+    () => handed ? 0 : Date.now() + positiveInt(navState.resendAfterSeconds, DEFAULT_RESEND_AFTER_SECONDS) * 1000,
   );
   /** 429 `TOO_MANY_REQUESTS` : pas de nouvel essai avant cette date (`Retry-After`). */
   const [blockedUntil, setBlockedUntil] = useState(0);
@@ -182,8 +184,9 @@ export function ResetPasswordPage() {
       <h1>{t('forgotPassword.resetTitle')}</h1>
       {/* Message neutre : la réponse de `/forgot` est la même qu'un compte existe ou non. */}
       <div className="sub">
-        {t(resent ? 'forgotPassword.resentNotice' : 'forgotPassword.sentNotice')}{' '}
-        {t('forgotPassword.validity', { minutes: validityMinutes })}
+        {handed && !resent
+          ? t('forgotPassword.handedNotice')
+          : `${t(resent ? 'forgotPassword.resentNotice' : 'forgotPassword.sentNotice')} ${t('forgotPassword.validity', { minutes: validityMinutes })}`}
       </div>
 
       <form className="form" onSubmit={submit}>
@@ -194,7 +197,7 @@ export function ResetPasswordPage() {
             fontSize: 14, color: 'var(--ink-700)',
           }}
         >
-          <Icon name="mail" size={15} />
+          <Icon name={identifier.includes('@') ? 'mail' : 'user'} size={15} />
           <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {identifier}
           </span>
@@ -275,6 +278,11 @@ export function ResetPasswordPage() {
               : t(needsNewCode ? 'forgotPassword.newCode' : 'forgotPassword.resend')}
         </Button>
       </form>
+
+      <ResetCodeHelp
+        identifier={identifier}
+        onNewCode={needsNewCode ? () => { setNeedsNewCode(false); setCode(''); setError(null); } : undefined}
+      />
     </AuthPageLayout>
   );
 }

@@ -150,7 +150,7 @@
     "resentNotice": "Si un compte avec une adresse e-mail correspond, un nouveau code vient d'y être envoyé. Les codes précédents ne sont plus valables.",
     "validity": "Il est valable {{minutes}} minutes. Pensez à regarder dans les courriers indésirables.",
     "changeEmail": "Modifier",
-    "codeLabel": "Code reçu par e-mail",
+    "codeLabel": "Code à 6 chiffres",
     "codePlaceholder": "000000",
     "newPassword": "Nouveau mot de passe",
     "confirmPassword": "Confirmer le mot de passe",
@@ -169,7 +169,14 @@
       "TOO_MANY_REQUESTS": "Trop de tentatives. Réessayez dans {{minutes}} min.",
       "generic": "Une erreur est survenue, réessayez."
     },
-    "noEmail": "Pas d'adresse e-mail ? Demandez un nouveau mot de passe à votre responsable."
+    "noEmail": "Écrivez à l'administrateur sur WhatsApp : il vous enverra un code à saisir ici.",
+    "noEmailTitle": "Pas d'adresse e-mail ?",
+    "askWhatsapp": "Demander sur WhatsApp",
+    "haveCode": "J'ai déjà un code",
+    "handedNotice": "Saisissez le code que l'administrateur vous a envoyé. Il est valable 24 heures et ne sert qu'une fois.",
+    "whatsappText": "Bonjour, j'ai oublié mon mot de passe Shephr et je n'ai pas d'adresse e-mail. Mon identifiant est : {{identifier}}. Pouvez-vous m'envoyer un code ? Mon nom et mon assemblée : ",
+    "whatsappTextNoId": "Bonjour, j'ai oublié mon mot de passe Shephr et je n'ai pas d'adresse e-mail. Pouvez-vous m'envoyer un code ? Mon nom et mon assemblée : ",
+    "enterNewCode": "Saisir le nouveau code reçu"
   },
   "signup": {
     "title1": "Créer votre compte",
@@ -1436,6 +1443,14 @@
     },
     "invitedSuffix": "dont {{count}} invité(s)",
     "appoint": {
+      "role": "Que fait cette personne ? (facultatif)",
+      "roleOther": "Précisez ce que fait la personne",
+      "roles": {
+        "FRACTION_DU_PAIN": "Fraction du pain",
+        "MESSAGE": "Message",
+        "ASPECTS_PRATIQUES": "Aspects pratiques",
+        "AUTRE": "Autre"
+      },
       "title": "Nommer un dirigeant",
       "hint": "Choisissez un membre de votre assemblée. Il aura les mêmes accès que vous : membres, comptes rendus et sujets de prière. Seul un administrateur pourra le retirer.",
       "person": "Personne",

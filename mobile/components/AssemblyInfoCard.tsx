@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import AppointLeaderSheet from '@/components/AppointLeaderSheet';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
@@ -74,15 +75,15 @@ export default function AssemblyInfoCard({
       {!!when && <Text style={styles.savedAt}>{t('offline.savedAt', { date: t('offline.dateAt', when) })}</Text>}
 
       {unit.canWrite && (
-        <Pressable
+        <Button
+          label={t('assemblyLife.appoint.title')}
+          variant="soft"
+          height={46}
           onPress={() => setAppointing(true)}
           disabled={!net.online}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !net.online }}
-        >
-          <Text style={[styles.link, !net.online && styles.linkOff]}>{t('assemblyLife.appoint.title')}</Text>
-        </Pressable>
+          iconLeft={<Ionicons name="person-add-outline" size={17} color={colors.mossDeep} />}
+          style={{ marginTop: 6 }}
+        />
       )}
       <Modal visible={appointing} transparent animationType="fade" onRequestClose={() => setAppointing(false)}>
         {appointing && (
@@ -101,15 +102,14 @@ export default function AssemblyInfoCard({
           {reportedFor === unit.id ? (
             <Text style={styles.savedAt}>{t('assemblyLife.stop.sent')}</Text>
           ) : (
-            <Pressable
+            <Button
+              label={t('assemblyLife.stop.cta')}
+              variant="danger"
+              height={46}
               onPress={() => setOpen(true)}
               disabled={!net.online}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !net.online }}
-            >
-              <Text style={[styles.link, !net.online && styles.linkOff]}>{t('assemblyLife.stop.cta')}</Text>
-            </Pressable>
+              iconLeft={<Ionicons name="alert-circle-outline" size={18} color={colors.clay} />}
+            />
           )}
           {!net.online && <Text style={styles.savedAt}>{t('offline.onlineOnly')}</Text>}
         </View>
@@ -221,7 +221,6 @@ const styles = StyleSheet.create({
   savedAt: { fontFamily: fonts.sans, fontSize: 12, color: colors.ink3, lineHeight: 17 },
   reportRow: { marginTop: 4, gap: 4 },
   link: { fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', color: colors.moss },
-  linkOff: { color: colors.ink3 },
   backdrop: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(20,18,14,0.45)' },
   sheet: { padding: 18 },
   title: { fontFamily: fonts.serif, fontSize: 21, color: colors.ink, marginBottom: 6 },

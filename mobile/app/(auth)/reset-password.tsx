@@ -16,6 +16,7 @@ import Card from '@/components/Card';
 import Field from '@/components/Field';
 import Label from '@/components/Label';
 import Button from '@/components/Button';
+import ResetCodeHelp from '@/components/ResetCodeHelp';
 import Wordmark from '@/components/Wordmark';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -57,6 +58,8 @@ export default function ResetPasswordScreen() {
   const { ready, isAuthenticated, resetPassword } = useAuth();
   const { t, language } = useLanguage();
   const params = useLocalSearchParams<{
+    /** « 1 » : code déjà remis par l'administrateur (WhatsApp), aucun e-mail demandé. */
+    handed?: string;
     identifier?: string;
     resendAfter?: string;
     validity?: string;
@@ -75,8 +78,9 @@ export default function ResetPasswordScreen() {
   /** Code expiré ou trop d'essais : seul un nouveau code rouvre la saisie. */
   const [needsNewCode, setNeedsNewCode] = useState(false);
   const [resent, setResent] = useState(false);
+  const handed = params.handed === '1';
   const [resendAt, setResendAt] = useState(
-    () => Date.now() + positiveInt(params.resendAfter, DEFAULT_RESEND_AFTER_SECONDS) * 1000,
+    () => handed ? 0 : Date.now() + positiveInt(params.resendAfter, DEFAULT_RESEND_AFTER_SECONDS) * 1000,
   );
   /** 429 `TOO_MANY_REQUESTS` : pas de nouvel essai avant cette date (`Retry-After`). */
   const [blockedUntil, setBlockedUntil] = useState(0);
@@ -203,13 +207,14 @@ export default function ResetPasswordScreen() {
           <Text style={styles.title}>{t('passwordReset.resetTitle')}</Text>
           {/* Message neutre : la réponse de `/forgot` est la même qu'un compte existe ou non. */}
           <Text style={styles.subtitle}>
-            {t(resent ? 'passwordReset.resentNotice' : 'passwordReset.sentNotice')}{' '}
-            {t('passwordReset.validity', { minutes: validityMinutes })}
+            {handed && !resent
+              ? t('passwordReset.handedNotice')
+              : `${t(resent ? 'passwordReset.resentNotice' : 'passwordReset.sentNotice')} ${t('passwordReset.validity', { minutes: validityMinutes })}`}
           </Text>
 
           <View style={{ gap: 14, marginTop: 22 }}>
             <Card style={styles.emailCard}>
-              <Ionicons name="mail-outline" size={18} color={colors.mossDeep} />
+              <Ionicons name={identifier.includes('@') ? 'mail-outline' : 'person-outline'} size={18} color={colors.mossDeep} />
               <Text style={styles.emailCardText} numberOfLines={1}>
                 {identifier}
               </Text>
@@ -296,6 +301,11 @@ export default function ResetPasswordScreen() {
               loading={resending}
               height={50}
             />
+
+            <ResetCodeHelp
+        identifier={identifier}
+        onNewCode={needsNewCode ? () => { setNeedsNewCode(false); setCode(''); setError(null); } : undefined}
+      />
           </View>
 
           <View style={{ flex: 1 }} />

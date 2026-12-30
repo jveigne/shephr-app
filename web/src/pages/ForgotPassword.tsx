@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon } from '../components/Icon';
 import { Button, Field, Input } from '../components/ui';
 import { AuthPageLayout } from '../components/AuthPageLayout';
+import { ResetCodeHelp } from '../components/ResetCodeHelp';
 import { useAuth } from '../hooks/useAuth';
 import { requestPasswordReset } from '../services/passwordResetApi';
 import { classifyPasswordResetError, passwordResetErrorMessage } from '../utils/passwordResetErrors';
@@ -13,6 +14,8 @@ import { routeAfterLogin } from '../utils/authRouting';
 export interface ResetPasswordLocationState {
   resendAfterSeconds?: number;
   codeValidityMinutes?: number;
+  /** Code déjà remis par l'administrateur (WhatsApp) : aucun e-mail n'a été demandé. */
+  handed?: boolean;
 }
 
 export const uiLanguage = (lng: string | undefined): 'fr' | 'en' => (lng?.startsWith('en') ? 'en' : 'fr');
@@ -84,7 +87,7 @@ export function ForgotPasswordPage() {
               setEmail(e.target.value);
               setError(null);
             }}
-            icon={<Icon name="mail" size={15} />}
+            icon={<Icon name={email.includes('@') ? 'mail' : 'user'} size={15} />}
             placeholder={t('login.emailPlaceholder')}
             autoComplete="username"
             autoFocus
@@ -104,7 +107,16 @@ export function ForgotPasswordPage() {
         {error && <div className="err">{error}</div>}
       </form>
 
-      <p style={{ margin: '14px 0 0', fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-600)' }}>{t('forgotPassword.noEmail')}</p>
+      <ResetCodeHelp identifier={identifier} />
+      <Button
+        variant="ghost"
+        disabled={!valid}
+        onClick={() => navigate(`/reset-password?identifier=${encodeURIComponent(identifier)}`,
+          { state: { handed: true } satisfies ResetPasswordLocationState })}
+        style={{ justifyContent: 'center', width: '100%', marginTop: 10, padding: '10px 14px' }}
+      >
+        {t('forgotPassword.haveCode')}
+      </Button>
 
       <div style={{ marginTop: 16, textAlign: 'center', fontSize: 14, color: 'var(--ink-500)' }}>
         {t('forgotPassword.rememberPassword')}{' '}

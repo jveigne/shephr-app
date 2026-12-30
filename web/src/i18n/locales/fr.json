@@ -2654,7 +2654,7 @@
     "resentNotice": "Si un compte avec une adresse e-mail correspond, un nouveau code vient d'y être envoyé. Les codes précédents ne sont plus valables.",
     "validity": "Il est valable {{minutes}} minutes. Pensez à regarder dans les courriers indésirables.",
     "changeEmail": "Modifier",
-    "codeLabel": "Code reçu par e-mail",
+    "codeLabel": "Code à 6 chiffres",
     "codePlaceholder": "000000",
     "newPassword": "Nouveau mot de passe",
     "confirmPassword": "Confirmer le mot de passe",
@@ -2678,7 +2678,14 @@
       "NETWORK": "Serveur injoignable. Vérifiez votre connexion et réessayez.",
       "UNKNOWN": "Une erreur est survenue, réessayez."
     },
-    "noEmail": "Pas d'adresse e-mail ? Demandez un nouveau mot de passe à votre responsable."
+    "noEmail": "Écrivez à l'administrateur sur WhatsApp : il vous enverra un code à saisir ici.",
+    "noEmailTitle": "Pas d'adresse e-mail ?",
+    "askWhatsapp": "Demander un code sur WhatsApp",
+    "haveCode": "J'ai déjà un code",
+    "handedNotice": "Saisissez le code que l'administrateur vous a envoyé. Il est valable 24 heures et ne sert qu'une fois.",
+    "whatsappText": "Bonjour, j'ai oublié mon mot de passe Shephr et je n'ai pas d'adresse e-mail. Mon identifiant est : {{identifier}}. Pouvez-vous m'envoyer un code ? Mon nom et mon assemblée : ",
+    "whatsappTextNoId": "Bonjour, j'ai oublié mon mot de passe Shephr et je n'ai pas d'adresse e-mail. Pouvez-vous m'envoyer un code ? Mon nom et mon assemblée : ",
+    "enterNewCode": "Saisir le nouveau code reçu"
   },
   "notifications": {
     "ok": "OK",

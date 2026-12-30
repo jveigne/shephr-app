@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Field from '@/components/Field';
 import Label from '@/components/Label';
 import Button from '@/components/Button';
+import ResetCodeHelp from '@/components/ResetCodeHelp';
 import Wordmark from '@/components/Wordmark';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -30,7 +31,7 @@ import {
  * Mot de passe oublié, écran 1 (plan `mot-de-passe-oublie-plan.md` §6 A2, 18/10/2026) :
  * l'adresse e-mail → `POST /api/auth/password/forgot` (`fromApp = SHEPHR`, langue de l'appli).
  *
- * Le champ s'affiche « Adresse e-mail » mais part dans `identifier` : c'est le username Shephr,
+ * Le champ accepte une adresse e-mail ou un identifiant `prenom.nom` et part dans `identifier` : c'est le username Shephr,
  * en pratique une adresse (JP 30/07). Il arrive prérempli avec ce qui a été saisi sur l'écran de
  * connexion.
  *
@@ -126,8 +127,6 @@ export default function ForgotPasswordScreen() {
                 onSubmitEditing={submit}
               />
               {error && <Text style={styles.errText}>{error}</Text>}
-              {/* JP 29/12 (§4.3) : un compte sans adresse e-mail ne reçoit aucun code. */}
-              <Text style={styles.noEmail}>{t('passwordReset.noEmail')}</Text>
             </View>
 
             <Button
@@ -138,6 +137,17 @@ export default function ForgotPasswordScreen() {
               loading={loading}
               height={56}
               iconRight={<Ionicons name="arrow-forward" size={18} color={colors.white} />}
+            />
+
+            <ResetCodeHelp identifier={identifier} />
+            {/* Code déjà reçu par WhatsApp : écran 2 sans redemander d'e-mail. */}
+            <Button
+              label={t('passwordReset.haveCode')}
+              variant="ghost"
+              onPress={() => router.push({ pathname: '/(auth)/reset-password', params: { identifier, handed: '1' } })}
+              fullWidth
+              disabled={!valid}
+              height={50}
             />
           </View>
 
@@ -199,7 +209,6 @@ const styles = StyleSheet.create({
     color: colors.clay,
     marginTop: 6,
   },
-  noEmail: { fontFamily: fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.ink2, marginTop: 10 },
   bottomRow: {
     flexDirection: 'row',
     justifyContent: 'center',
