@@ -1,3 +1,4 @@
+import { keptUntilRemoved } from '@/utils/closedOnDate';
 import { newEventClientId } from '@/services/eventQueue';
 import {
   getOutboxSnapshot,
@@ -455,7 +456,7 @@ export function reconcileGoalsLocal(atLoad: boolean): Promise<void> {
     if (o.value.rejected) {
       if (r) {
         seenRejected.add(id);
-        if (atLoad && now - Date.parse(o.value.changedAt) > REJECTED_TTL_MS) drop.push(id);
+        if (atLoad && !keptUntilRemoved(o.value.rejected) && now - Date.parse(o.value.changedAt) > REJECTED_TTL_MS) drop.push(id);
       } else if ((seenRejected.has(id) || atLoad) && !inPending.has(id)) {
         drop.push(id);
       }

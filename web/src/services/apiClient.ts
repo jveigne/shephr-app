@@ -1,4 +1,6 @@
 import axios from 'axios';
+import i18n from '../i18n';
+import { offersEnabled } from '../utils/offers';
 
 export const TOKEN_STORAGE_KEY = 'shephr.admin.token';
 
@@ -66,6 +68,12 @@ apiClient.interceptors.response.use(
         // Filet de sécurité si le 401 précède le montage de l'AuthProvider.
         window.location.assign('/login');
       }
+    }
+    // JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées, un 403 de module est un refus ordinaire ; le
+    // texte technique du serveur (« Access to module … ») n'est pas fait pour être lu.
+    const data = error?.response?.data;
+    if (status === 403 && data?.error === 'MODULE_ACCESS_DENIED' && !offersEnabled()) {
+      data.message = i18n.t('common.accessDenied');
     }
     return Promise.reject(error);
   },

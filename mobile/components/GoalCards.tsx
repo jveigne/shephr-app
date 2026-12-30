@@ -219,7 +219,7 @@ export function GoalsLocalBlock({ items }: { items: LocalGoalsObject[] }) {
             {rejected ? (
               <>
                 <Text style={styles.localRejected}>
-                  {t('offline.goals.notSent', { reason: offlineFailureReason(rejected, t) })}
+                  {t('offline.goals.notSent', { reason: offlineFailureReason(rejected, t, 'goals.pledge') })}
                 </Text>
                 <View style={styles.localActions}>
                   <Button

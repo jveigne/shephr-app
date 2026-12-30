@@ -1,3 +1,4 @@
+import type { AssemblyStatus, CoLeaderRole } from './organisationApi';
 import { apiClient } from './apiClient';
 import type { Language } from './authApi';
 
@@ -34,6 +35,14 @@ export interface AssemblyUnit {
   member: boolean;
   /** D-ETU-24 (JP 21/10) : langue de l'assemblée (défaut `FR`). */
   language: Language;
+  // JP 29/12 (contrat 29_12_2026/02 §6.9) — absents d'un serveur antérieur :
+  status?: AssemblyStatus;
+  statusEffectiveDate?: string | null;
+  principalName?: string | null;
+  coLeaders?: { fullName: string; coRole: CoLeaderRole | null; coRoleLabel: string | null }[] | null;
+  quartierName?: string | null;
+  teamName?: string | null;
+  centreName?: string | null;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.RosterEntry */

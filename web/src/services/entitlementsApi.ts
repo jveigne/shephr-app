@@ -1,3 +1,4 @@
+import { offersEnabled } from '../utils/offers';
 import { apiClient } from './apiClient';
 import type { BillingPeriod, BillingSource, BillingSubscriptionStatus, PlanPrice } from './billingApi';
 
@@ -118,6 +119,8 @@ export function moduleAccessDenied(err: unknown): ModuleAccessDeniedDetails | nu
   if (!response || response.status !== 403) return null;
   const data = response.data;
   if (data?.error !== 'MODULE_ACCESS_DENIED') return null;
+  // JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées → refus d'accès ordinaire, jamais une offre.
+  if (!offersEnabled()) return null;
   const details = data?.details ?? {};
   return {
     moduleCode: typeof details.moduleCode === 'string' ? details.moduleCode : '',

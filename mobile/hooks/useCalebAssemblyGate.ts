@@ -3,6 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import { isChainManager } from '@/services/authApi';
 import { ENTITLEMENT_HIERARCHIE_SUIVI, getPersonalEntitlements } from '@/services/entitlementsApi';
+import { useOffersEnabled } from '@/services/offersSwitch';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 
 export type LockedAssembly = { id: string; name: string; cityName: string | null };
@@ -30,7 +31,8 @@ export type LockedAssembly = { id: string; name: string; cityName: string | null
  */
 export function useCalebAssemblyGate(listedIds: string[] | null) {
   const { me } = useAuth();
-  const eligible = isChainManager(me);
+  const offers = useOffersEnabled();
+  const eligible = offers && isChainManager(me); // JP 29/12 : offres coupées, aucun verrou d'avance
   /** `true` / `false` : code personnel ouvert ou non ; `null` : inconnu (chargement, panne, non éligible). */
   const [calebOpen, setCalebOpen] = useState<boolean | null>(null);
 

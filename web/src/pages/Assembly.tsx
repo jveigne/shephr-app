@@ -20,6 +20,7 @@ import { Icon } from '../components/Icon';
 import { useToast } from '../components/Toast';
 import { YearPicker } from '../components/YearPicker';
 import { HierarchyLockedCompact, useCalebLockedAssemblies } from '../components/LockedFeature';
+import { AppointMemberDialog } from '../components/organisation/AppointMemberDialog';
 import { AssemblyGuestFormModal, useGuestErrorHandler } from '../components/AssemblyGuestFormModal';
 import { useAuth } from '../hooks/useAuth';
 import { getAccessibleModules, hasMinistryAccess } from '../services/authApi';
@@ -66,6 +67,8 @@ import {
   type Period,
 } from '../utils/assemblyJournal';
 import { printHtml } from '../utils/printHtml';
+import { useOffersEnabled } from '../utils/offers';
+import { AssemblyStatusBadge, useCoRoleLabel, useFmtDate } from '../components/organisation/shared';
 
 /** Parties portées par des chapitres (module désactivé reconstitué à partir d'un CR), dans l'ordre. */
 function partsOf(chapters: Chapter[]): Part[] {
@@ -175,6 +178,7 @@ export function AssemblyPage() {
   // dirige deux. Proposées dans le sélecteur avec un cadenas ; les choisir montre le verrou Caleb
   // (jamais pour un simple membre, ni pour le superAdmin, ni si Caleb est déjà ouvert).
   const unitIds = useMemo(() => unitsQ.data?.map((u) => u.id), [unitsQ.data]);
+  const offers = useOffersEnabled();
   const lockedLed = useCalebLockedAssemblies(unitIds);
   /** 403 `HIERARCHIE_SUIVI` reçus par assemblée (droit Caleb expiré entre-temps). */
   const [serverLocked, setServerLocked] = useState<Record<string, ModuleAccessDeniedDetails>>({});
@@ -192,7 +196,7 @@ export function AssemblyPage() {
 
   const unit = units.find((u) => u.id === unitId) ?? null;
   const lockedSel = unit ? null : lockedLed.find((a) => a.id === unitId) ?? null;
-  const locked = lockedSel != null || (unit != null && serverLocked[unit.id] != null);
+  const locked = offers && (lockedSel != null || (unit != null && serverLocked[unit.id] != null));
 
   const activeTab = tab;
 
@@ -223,7 +227,7 @@ export function AssemblyPage() {
         id: u.id,
         label: u.name,
         // D-OFF-02 : l'assemblée gratuite ou une assemblée de la chaîne (offre Caleb).
-        sub: [u.cityName, u.free === false ? t('assembly.chainUnit') : t('assembly.freeUnit')].filter(Boolean).join(' · '),
+        sub: [u.cityName, !offers ? null : u.free === false ? t('assembly.chainUnit') : t('assembly.freeUnit')].filter(Boolean).join(' · '),
       })),
       ...lockedLed.map((a) => ({
         id: a.id,
@@ -247,6 +251,7 @@ export function AssemblyPage() {
           <HierarchyLockedCompact context="assembly" canSubscribe={unit ? serverLocked[unit.id]?.canSubscribe : undefined} />
         ) : (
         <>
+        <AssemblyIdentity unit={unit} />
         <div className="tabs">
           <button className={`tab ${activeTab === 'meetings' ? 'active' : ''}`} onClick={() => setTab('meetings')}>
             <Icon name="calendar" size={15} />
@@ -293,6 +298,44 @@ export function AssemblyPage() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * Statut, étiquettes et dirigeants de l'assemblée — JP 29/12, contrat 29_12_2026/02 §9. Rien, hors dirigeant, pour une
+ * assemblée active sans équipe, centre ni quartier : une ville qui n'utilise pas ces étiquettes ne change pas.
+ */
+function AssemblyIdentity({ unit }: { unit: AssemblyUnit }) {
+  const { t } = useTranslation();
+  const fmt = useFmtDate();
+  const coRole = useCoRoleLabel();
+  const [appointing, setAppointing] = useState(false);
+  const labels = [unit.teamName, unit.centreName, unit.quartierName].filter(Boolean);
+  const stopped = unit.status != null && unit.status !== 'ACTIVE';
+  // JP 29/12 : qui dirige l'assemblée (`canWrite`) y nomme un membre dirigeant ; `status` absent = serveur antérieur.
+  const canAppoint = unit.canWrite && unit.status != null;
+  if (!stopped && labels.length === 0 && !canAppoint) return null;
+  const leaders = [
+    unit.principalName,
+    ...(unit.coLeaders ?? []).map((l) => [l.fullName, coRole(l)].filter(Boolean).join(' — ')),
+  ].filter(Boolean);
+  return (
+    <div className="card" style={{ padding: '12px 16px', marginBottom: 16, display: 'grid', gap: 4, fontSize: 14 }}>
+      {stopped && (
+        <div>
+          <AssemblyStatusBadge status={unit.status!} />{' '}
+          {unit.statusEffectiveDate && <span style={{ color: 'var(--ink-500)' }}>{t('org.since', { date: fmt(unit.statusEffectiveDate) })}</span>}
+        </div>
+      )}
+      {labels.length > 0 && <div>{labels.join(' · ')}</div>}
+      {leaders.length > 0 && <div style={{ color: 'var(--ink-600)' }}>{t('org.leaders')} : {leaders.join(', ')}</div>}
+      {canAppoint && (
+        <div>
+          <Button size="sm" iconL={<Icon name="plus" size={13} />} onClick={() => setAppointing(true)}>{t('org.appointMember')}</Button>
+        </div>
+      )}
+      {appointing && <AppointMemberDialog assembly={unit} onClose={() => setAppointing(false)} />}
+    </div>
   );
 }
 

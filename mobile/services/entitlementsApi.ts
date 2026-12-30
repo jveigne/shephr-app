@@ -1,5 +1,6 @@
 import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/apiClient';
+import { offersEnabled } from '@/services/offersSwitch';
 
 // Droits d'un nœud — lot « pro-plan » (plan docs/shephr/27_10_2026/01_Plan_Pro_Plan.md, contrat
 // 02_Contrat_API_Abonnement_Ville.md §4 et §9). Le SERVEUR reste le seul juge (RG-ABO-23) : ces
@@ -115,9 +116,17 @@ export function moduleAccessDenied(err: unknown): ModuleAccessDeniedDetails | nu
   };
 }
 
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §3.6) — refus d'OFFRE : offres coupées, il n'y en a pas ; le 403 est un refus ordinaire
+ * (message d'erreur de l'écran), jamais un verrou. Base de tous les raccourcis ci-dessous.
+ */
+function offerAccessDenied(err: unknown): ModuleAccessDeniedDetails | null {
+  return offersEnabled() ? moduleAccessDenied(err) : null;
+}
+
 /** Raccourci : 403 `MODULE_ACCESS_DENIED` sur `ETUDE_SUIVI` (suivi de la ville), sinon null. */
 export function studyCityAccessDenied(err: unknown): ModuleAccessDeniedDetails | null {
-  const denied = moduleAccessDenied(err);
+  const denied = offerAccessDenied(err);
   return denied && denied.moduleCode === ENTITLEMENT_ETUDE_SUIVI ? denied : null;
 }
 
@@ -135,13 +144,13 @@ export const ENTITLEMENT_EVENEMENTS_SUIVI = 'EVENEMENTS_SUIVI';
 
 /** Raccourci : 403 `MODULE_ACCESS_DENIED` sur `JOURNAL` (journal de la ville), sinon null. */
 export function cityJournalAccessDenied(err: unknown): ModuleAccessDeniedDetails | null {
-  const denied = moduleAccessDenied(err);
+  const denied = offerAccessDenied(err);
   return denied && denied.moduleCode === ENTITLEMENT_JOURNAL ? denied : null;
 }
 
 /** Raccourci : 403 `MODULE_ACCESS_DENIED` sur `EVENEMENTS_SUIVI` (statistiques d'une ville), sinon null. */
 export function cityEventsAccessDenied(err: unknown): ModuleAccessDeniedDetails | null {
-  const denied = moduleAccessDenied(err);
+  const denied = offerAccessDenied(err);
   return denied && denied.moduleCode === ENTITLEMENT_EVENEMENTS_SUIVI ? denied : null;
 }
 
@@ -153,7 +162,7 @@ export const ENTITLEMENT_ENSEIGNEMENT_SUIVI = 'ENSEIGNEMENT_SUIVI';
 
 /** Raccourci : 403 `MODULE_ACCESS_DENIED` sur `ENSEIGNEMENT_SUIVI` (suivi de l'enseignement d'une ville), sinon null. */
 export function cityTeachingAccessDenied(err: unknown): ModuleAccessDeniedDetails | null {
-  const denied = moduleAccessDenied(err);
+  const denied = offerAccessDenied(err);
   return denied && denied.moduleCode === ENTITLEMENT_ENSEIGNEMENT_SUIVI ? denied : null;
 }
 
@@ -234,6 +243,6 @@ export async function getPersonalEntitlements(config?: AxiosRequestConfig): Prom
 
 /** Raccourci : 403 `MODULE_ACCESS_DENIED` sur `HIERARCHIE_SUIVI` (stats de la hiérarchie), sinon null. */
 export function hierarchyAccessDenied(err: unknown): ModuleAccessDeniedDetails | null {
-  const denied = moduleAccessDenied(err);
+  const denied = offerAccessDenied(err);
   return denied && denied.moduleCode === ENTITLEMENT_HIERARCHIE_SUIVI ? denied : null;
 }

@@ -18,8 +18,9 @@ export function routeAfterLogin(me: MeResponse | null) {
   const unattached =
     !!me &&
     !me.superAdmin &&
-    !me.goalRole &&
-    !me.donationRole &&
+    // JP 29/12 : un administrateur peut créer un compte MEMBRE sans assemblée ; il la choisit ici, comme un inscrit.
+    (!me.goalRole || me.goalRole === 'MEMBRE') &&
+    (!me.donationRole || me.donationRole === 'MEMBRE') &&
     !me.goalUnitId &&
     !me.donationUnitId;
   if (unattached) {

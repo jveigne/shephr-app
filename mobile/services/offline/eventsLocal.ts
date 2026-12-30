@@ -1,3 +1,4 @@
+import { keptUntilRemoved } from '@/utils/closedOnDate';
 import { useSyncExternalStore } from 'react';
 import {
   dismissRejected,
@@ -285,8 +286,12 @@ export async function queueEventOp(input: {
   return true;
 }
 
-/** RG-HL-44 « Renvoyer » : même `clientId`, refus levé, `changedAt` neuf, remise en file. */
-export async function resendEventLocal(clientId: string): Promise<void> {
+/**
+ * RG-HL-44 « Renvoyer » : même `clientId`, refus levé, `changedAt` neuf, remise en file. `eventDate` (AAAA-MM-JJ,
+ * JP 29/12, contrat 29_12_2026/02 §10.2) : « Modifier la date » d'une déclaration refusée — jamais enregistrée par le
+ * serveur, elle repart sous le même `clientId`.
+ */
+export async function resendEventLocal(clientId: string, eventDate?: string): Promise<void> {
   // Ce refus n'est plus « vu » : son retrait de la file ne doit pas supprimer l'objet (reconcile).
   seenRejected.delete(clientId);
   await dismissRejected(clientId).catch(() => undefined);
@@ -294,7 +299,10 @@ export async function resendEventLocal(clientId: string): Promise<void> {
   await eventsStore.update((v) => {
     const c = v.creates[clientId];
     if (c) {
-      const next = { ...c, rejected: null, changedAt: nextStamp(c.changedAt) };
+      const request = eventDate
+        ? { ...c.request, eventDate, ...(c.request.endDate && c.request.endDate < eventDate ? { endDate: eventDate } : {}) }
+        : c.request;
+      const next = { ...c, request, rejected: null, changedAt: nextStamp(c.changedAt) };
       touched = { clientId, kind: 'events.create', summary: summaryOfCreate(next) };
       return { ...v, creates: { ...v.creates, [clientId]: next } };
     }
@@ -427,7 +435,7 @@ export async function loadEventsLocal(ownerId: string): Promise<void> {
   await eventsStore.load(ownerId);
   const now = Date.now();
   const old = (o: { rejected: SendFailure | null; changedAt: string }) =>
-    !!o.rejected && now - Date.parse(o.changedAt) > PURGE_AFTER_MS;
+    !!o.rejected && !keptUntilRemoved(o.rejected) && now - Date.parse(o.changedAt) > PURGE_AFTER_MS;
   const v = getEventsLocal();
   if (Object.values(v.creates).some(old) || Object.values(v.ops).some(old)) {
     await eventsStore.update((cur) => ({

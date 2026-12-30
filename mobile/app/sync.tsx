@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Button from '@/components/Button';
@@ -11,9 +11,10 @@ import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useNetworkStatus } from '@/services/offline/network';
-import { dismissRejected, useOutbox, type OutboxSummary } from '@/services/offline/outbox';
+import { dismissRejected, useOutbox, type OutboxSummary, type RejectedItem } from '@/services/offline/outbox';
 import { runSync, useSyncRunState } from '@/services/offline/orchestrator';
 import { offlineDateParams, useSyncStatus } from '@/services/offline/syncStatus';
+import { closedOn } from '@/utils/closedOnDate';
 import { confirmDialog } from '@/utils/dialogs';
 import { goBack } from '@/utils/navigation';
 import { offlineFailureReason, offlineWaitingReason } from '@/utils/offlineErrors';
@@ -33,6 +34,29 @@ type T = (key: string, options?: Record<string, unknown>) => string;
 /** Libellé d'un élément, avec ses dates (`{{date}}`) déjà mises en forme à la mise en file. */
 function summaryText(s: OutboxSummary, t: T): string {
   return t(s.titleKey, s.params);
+}
+
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §10.2) — où relire une saisie refusée (elle reste lisible même si l'assemblée n'est
+ * plus dans la liste de la personne), ou en corriger la date quand l'assemblée était arrêtée ce jour-là. Null : le refus
+ * d'une partie seulement (réponses, présents), ou un genre sans écran propre.
+ */
+function openTarget(r: RejectedItem): { href: Href; editDate: boolean } | null {
+  if (r.id !== r.clientId) return null;
+  const closed = !!closedOn(r.failure);
+  switch (r.kind) {
+    case 'assembly.meeting':
+      return closed && r.summary.titleKey !== 'offline.assembly.kinds.meetingDelete'
+        ? { href: `/(tabs)/assembly/form?id=l-${r.clientId}` as Href, editDate: true }
+        : { href: `/(tabs)/assembly/meeting/l-${r.clientId}` as Href, editDate: false };
+    case 'events.create':
+      return { href: '/events/mine', editDate: false };
+    case 'study.pilot':
+    case 'study.copy':
+      return { href: `/study/local/${r.clientId}` as Href, editDate: false };
+    default:
+      return null;
+  }
 }
 
 export default function SyncScreen() {
@@ -112,7 +136,7 @@ export default function SyncScreen() {
           <Text style={styles.itemTitle}>{summaryText(item.summary, t)}</Text>
           {item.lastFailure && item.lastFailure.status !== null ? (
             <Text style={styles.muted}>
-              {t('offline.screen.waitingReason', { reason: offlineWaitingReason(item.lastFailure, t) })}
+              {t('offline.screen.waitingReason', { reason: offlineWaitingReason(item.lastFailure, t, item.kind) })}
             </Text>
           ) : null}
         </Card>
@@ -125,25 +149,35 @@ export default function SyncScreen() {
           <Text style={styles.muted}>{t('offline.screen.rejectedHint')}</Text>
           {rejected.map((r) => {
             const at = offlineDateParams(r.rejectedAt);
+            const open = openTarget(r);
             return (
               <Card key={r.id} style={styles.item}>
                 <Text style={styles.itemTitle}>{summaryText(r.summary, t)}</Text>
                 <Text style={styles.reason}>
-                  {t('offline.screen.reason', { reason: offlineFailureReason(r.failure, t) })}
+                  {t('offline.screen.reason', { reason: offlineFailureReason(r.failure, t, r.kind) })}
                 </Text>
                 {r.lines?.map((l, i) => (
                   <Text key={`${l.label}-${i}`} style={styles.line}>
-                    {l.label} — {offlineFailureReason({ status: 200, code: l.code, message: null }, t)}
+                    {l.label} — {offlineFailureReason({ status: 200, code: l.code, message: null }, t, r.kind)}
                   </Text>
                 ))}
                 {at ? <Text style={styles.date}>{t('offline.dateAt', at)}</Text> : null}
-                <Button
-                  label={t('offline.screen.dismiss')}
-                  variant="ghost"
-                  onPress={() => void onDismiss(r.id)}
-                  height={40}
-                  style={styles.dismiss}
-                />
+                <View style={styles.actions}>
+                  {open ? (
+                    <Button
+                      label={t(open.editDate ? 'offline.closedOn.editDate' : 'offline.screen.view')}
+                      variant="soft"
+                      onPress={() => router.push(open.href)}
+                      height={40}
+                    />
+                  ) : null}
+                  <Button
+                    label={t(closedOn(r.failure) ? 'common.delete' : 'offline.screen.dismiss')}
+                    variant="ghost"
+                    onPress={() => void onDismiss(r.id)}
+                    height={40}
+                  />
+                </View>
               </Card>
             );
           })}
@@ -167,5 +201,5 @@ const styles = StyleSheet.create({
   reason: { fontFamily: fonts.sans, fontSize: 13, color: colors.clay, lineHeight: 19 },
   line: { fontFamily: fonts.mono, fontSize: 12, color: colors.ink2 },
   date: { fontFamily: fonts.sans, fontSize: 12, color: colors.ink3 },
-  dismiss: { alignSelf: 'flex-start', marginTop: 6 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
 });

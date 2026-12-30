@@ -1,3 +1,4 @@
+import { keptUntilRemoved } from '@/utils/closedOnDate';
 import {
   dismissRejected,
   getOutboxSnapshot,
@@ -202,7 +203,7 @@ export async function purgeOldRejected<T extends Collections>(store: LocalStore<
   const now = Date.now();
   const old = allObjects(store.get().value)
     .map((l) => l.object)
-    .filter((o) => o.rejected && now - Date.parse(o.changedAt) > REJECTED_PURGE_MS)
+    .filter((o) => o.rejected && !keptUntilRemoved(o.rejected) && now - Date.parse(o.changedAt) > REJECTED_PURGE_MS)
     .map((o) => o.clientId);
   if (old.length === 0) return;
   const ids = new Set(old);

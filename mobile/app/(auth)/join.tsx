@@ -195,9 +195,8 @@ export default function JoinScreen() {
   };
 
   /**
-   * Se déclarer dirigeant titularise sur-le-champ, et REMPLACE le titulaire s'il y en a un
-   * (JP 30/07). Sur une assemblée déjà dirigée, on demande donc une confirmation explicite —
-   * elle ne bloque pas l'inscription, elle évite juste la reprise par mégarde.
+   * Se déclarer dirigeant prend effet sur-le-champ. Sur une assemblée déjà dirigée, on s'AJOUTE à la suite, sans
+   * remplacer personne (JP 29/12) : la confirmation le dit, elle ne bloque pas l'inscription.
    */
   const onDeclareLeader = async (target: AssemblySearchResult) => {
     if (target.hasLeader) {

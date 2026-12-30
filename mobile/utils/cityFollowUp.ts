@@ -1,4 +1,5 @@
 import type { AxiosRequestConfig } from 'axios';
+import { offersEnabled } from '@/services/offersSwitch';
 import {
   listAssemblyLocalities,
   listStudyLocalities,
@@ -23,6 +24,9 @@ export interface CityEntry {
   teachingEntitled: boolean | null;
 }
 
+/** JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées, une ville listée est ouverte, même sur une liste gardée. */
+const opened = (entitled: boolean) => entitled || !offersEnabled();
+
 export function mergeCities(
   study: StudyLocalitySummary[],
   journal: AssemblyLocality[],
@@ -33,7 +37,7 @@ export function mergeCities(
     byId.set(l.localityId, {
       localityId: l.localityId,
       localityName: l.localityName,
-      studyEntitled: l.entitled,
+      studyEntitled: opened(l.entitled),
       journalEntitled: null,
       teachingEntitled: null,
     });
@@ -44,7 +48,7 @@ export function mergeCities(
       localityId: l.localityId,
       localityName: prev?.localityName ?? l.localityName,
       studyEntitled: prev?.studyEntitled ?? null,
-      journalEntitled: l.entitled,
+      journalEntitled: opened(l.entitled),
       teachingEntitled: null,
     });
   }
@@ -55,7 +59,7 @@ export function mergeCities(
       localityName: prev?.localityName ?? l.localityName,
       studyEntitled: prev?.studyEntitled ?? null,
       journalEntitled: prev?.journalEntitled ?? null,
-      teachingEntitled: l.entitled,
+      teachingEntitled: opened(l.entitled),
     });
   }
   return Array.from(byId.values()).sort((a, b) =>

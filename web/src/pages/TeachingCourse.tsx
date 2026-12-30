@@ -16,6 +16,7 @@ import { useTeachingBase } from '../utils/teachingAccess';
 import { videoMinutes } from '../utils/teachingProgress';
 import { ProgressBar, errCode, errMsg } from './Assembly';
 import { TeachingJoinWall } from './Teaching';
+import { useOffersEnabled } from '../utils/offers';
 
 // ---------------------------------------------------------------------------------------------
 //  Parcours d'un enseignement — D-FIN-13 / D-FIN-14 (JP 06/11, contrat §5.3, §11.2, maquette
@@ -103,6 +104,7 @@ function useSections(course: TeachingCourseDetail | undefined) {
 function LeaderBlock({ courseId }: { courseId: string }) {
   const { t } = useTranslation();
   const [lockShown, setLockShown] = useState(false);
+  const offers = useOffersEnabled();
   const q = useQuery({
     queryKey: ['teaching', 'leader-summary', courseId],
     queryFn: () => getTeachingLeaderSummary(courseId),
@@ -122,7 +124,7 @@ function LeaderBlock({ courseId }: { courseId: string }) {
         )}
         {s.canSeeDetails ? (
           <Link to="/hierarchy/vie" style={linkStyle}>{t('teaching.leader.seeProgress')}</Link>
-        ) : (
+        ) : !offers ? null : (
           <button type="button" onClick={() => setLockShown(true)} style={{ ...linkStyle, background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: 600 }}>
             {t('teaching.leader.seeProgress')}
           </button>

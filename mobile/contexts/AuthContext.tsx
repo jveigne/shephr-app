@@ -8,9 +8,11 @@ import {
   isAttachedAccount,
   isLeaderRole,
   isTreasurerRole,
+  changeFirstPassword as changeFirstPasswordRequest,
   login as loginRequest,
   register as registerRequest,
   type AuthResponse,
+  type FirstPasswordChangeRequest,
   type LoginRequest,
   type MeResponse,
   type RegisterRequest,
@@ -104,6 +106,8 @@ interface AuthContextValue extends AuthState {
   hasDocuments: boolean;
   /** Renvoie le profil chargé (null si /me a échoué) — permet le routage post-login (Feature B). */
   login: (payload: LoginRequest) => Promise<MeResponse | null>;
+  /** JP 29/12 (contrat 29_12_2026/02 §4.2) : mot de passe provisoire remplacé, puis session ouverte comme `login`. */
+  changeFirstPassword: (payload: FirstPasswordChangeRequest) => Promise<MeResponse | null>;
   register: (payload: RegisterRequest) => Promise<void>;
   /** Connexion simplifiée Google (iOS / Android) — `POST /api/auth/oauth/google`. */
   loginWithGoogle: () => Promise<SocialLoginResult>;
@@ -228,8 +232,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const sessionToken = state.token;
   useEffect(() => {
     if (!userId || !sessionToken) return;
-    // D-HL-11 (JP 07/12, lot OFF-0) : stockage hors ligne, file d'écritures et orchestrateur du MÊME compte — un autre
-    // compte trouve tout purgé, le même retrouve ses écritures en attente (RG-HL-31).
+    // D-HL-11 (JP 07/12, lot OFF-0) : stockage hors ligne, file d'écritures et orchestrateur du MÊME compte. Les
+    // écritures en attente d'un autre compte restent sur le téléphone, hors de portée de celui-ci (JP 29/12, §10.3).
     void claimOffline(userId, sessionToken);
   }, [userId, sessionToken]);
 
@@ -296,6 +300,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (payload: LoginRequest) => applySession(await loginRequest(payload)),
+    [applySession],
+  );
+
+  const changeFirstPassword = useCallback(
+    async (payload: FirstPasswordChangeRequest) => applySession(await changeFirstPasswordRequest(payload)),
     [applySession],
   );
 
@@ -418,6 +427,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     hasEvents: modules.includes('EVENTS'),
     hasDocuments: modules.includes('DOCUMENTS'),
     login,
+    changeFirstPassword,
     register,
     loginWithGoogle,
     loginWithApple,

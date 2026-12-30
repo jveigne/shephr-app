@@ -22,6 +22,7 @@ import { LocalPriceLine, VoucherRedeemModal } from './VoucherRedeemModal';
 import { CurrencyToggle, EurOnlyNote } from './CurrencyToggle';
 import { CalebTrialButton } from './CalebTrialButton';
 import { PlanTrialButton } from './PlanTrialButton';
+import { useOffersEnabled } from '../utils/offers';
 import { centsFor, currenciesOf, hasAnnualPrice, priceFor, pricesOf, useCurrencyChoice } from '../utils/currency';
 
 // ---------------------------------------------------------------------------------------------
@@ -40,6 +41,7 @@ import { centsFor, currenciesOf, hasAnnualPrice, priceFor, pricesOf, useCurrency
 //  D-ABO-13 / RG-ABO-24 : web seulement — le mobile a `StudyCityLock`, sans paiement.
 //  Plan 05 (JP 27/10) : libellé « Offre Néhémie — le suivi de toute ma ville » (§3.8) ; seconde voie
 //  « J'ai un code » (voucher Mobile Money, D-OFF-08) à côté de la carte Stripe, avec le prix local
+//  JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées → tout ce fichier ne rend RIEN, sans message.
 //  (`localPriceLabel`) ; lien « Voir les offres » → `/offres?offer=nehemie` sous l'aperçu flouté.
 // ---------------------------------------------------------------------------------------------
 
@@ -143,10 +145,12 @@ export function LockedFeature({
   tab?: string;
 }) {
   const { t } = useTranslation();
+  const offers = useOffersEnabled();
   const cityId = denied.nodeId;
   const tabParam = tab ? `&tab=${encodeURIComponent(tab)}` : '';
   const cityHref = cityId ? `/study/city?localityId=${encodeURIComponent(cityId)}${tabParam}` : '/study/city';
 
+  if (!offers) return null;
   if (compact) {
     return (
       <div className="card" style={{ padding: 18, display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -488,6 +492,8 @@ function FakeHierarchyPreview() {
 
 export function HierarchyLockedFeature({ plan }: { plan: PersonalPlan | null }) {
   const { t } = useTranslation();
+  const offers = useOffersEnabled();
+  if (!offers) return null;
   return (
     <div style={{ position: 'relative', minHeight: 340, marginBottom: 12 }}>
       <FakeHierarchyPreview />
@@ -632,8 +638,9 @@ export function HierarchySubscriptionStatus({ plan }: { plan: PersonalPlan | nul
     onSuccess: (res) => window.location.assign(res.url),
   });
   const [voucherOpen, setVoucherOpen] = useState(false);
+  const offers = useOffersEnabled();
   const sub = plan?.subscription ?? null;
-  if (!plan || !plan.entitled || !sub) return null;
+  if (!offers || !plan || !plan.entitled || !sub) return null;
   // D-OFF-08 (JP 27/10) : un VOUCHER suit les règles d'un MANUEL (date de fin, aucun portail Stripe).
   const voucher = sub.source === 'VOUCHER';
   // D-ESS-06 (JP 30/11, contrat 30/11 §9.2 n°4) : l'année offerte (`ESSAI`) est traitée comme un MANUEL
@@ -707,7 +714,8 @@ export type CalebLockedAssembly = NonNullable<MeResponse['assemblies']>[number];
  */
 export function useCalebLockedAssemblies(unitIds: string[] | undefined): CalebLockedAssembly[] {
   const { me } = useAuth();
-  const eligible = !!me && !me.superAdmin && hasMinistryAccess(me);
+  // JP 29/12 : offres coupées → aucun verrou d'avance.
+  const eligible = useOffersEnabled() && !!me && !me.superAdmin && hasMinistryAccess(me);
   const personalQ = useQuery({
     queryKey: ['entitlements', 'personal'],
     queryFn: getPersonalEntitlements,
@@ -748,10 +756,12 @@ export function HierarchyLockedCompact({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const offers = useOffersEnabled();
   const personalQ = useQuery({
     queryKey: ['entitlements', 'personal'],
     queryFn: getPersonalEntitlements,
     retry: false,
+    enabled: offers,
   });
   const plan = personalQ.data?.plans.find((p) => p.planCode === PLAN_DIRIGEANT_HIERARCHIE) ?? null;
   const entitled = personalQ.data?.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ?? false;
@@ -765,7 +775,7 @@ export function HierarchyLockedCompact({
   // D-ESS-01 / 04 (JP 30/11, contrat 30/11 §9.2 n°2) : année offerte disponible (serveur seul) → le bouton
   // d'essai À LA PLACE de « Découvrir l'offre Caleb », avec le lien « En savoir plus » à côté.
   const trial = !!plan?.trialAvailable;
-  if (personalQ.isLoading) return null;
+  if (!offers || personalQ.isLoading) return null;
   if (entitled && !denied) {
     if (hideWhenEntitled) return null;
     // Caleb déjà ouvert : jamais d'invitation — l'assemblée est hors de la chaîne de supervision.

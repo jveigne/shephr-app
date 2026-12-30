@@ -9,6 +9,7 @@ import { isChainManager } from '@/services/authApi';
 import { getEntitlements, getPersonalEntitlements, PLAN_DIRIGEANT_HIERARCHIE } from '@/services/entitlementsApi';
 import { activateCalebTrial, activateNehemieTrial, trialErrorCode, type TrialActivation } from '@/services/trialApi';
 import { emitEntitlementsChanged } from '@/services/entitlementsEvents';
+import { useOffersEnabled } from '@/services/offersSwitch';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { parseLocalDate } from '@/utils/format';
 import { notify } from '@/utils/dialogs';
@@ -85,8 +86,9 @@ export default function PlanTrialButton({
 }) {
   const { t } = useLanguage();
   const { token, me, refreshMe } = useAuth();
+  const offers = useOffersEnabled(); // JP 29/12 : offres coupées, aucun essai proposé
   const eligible =
-    kind === 'caleb' ? !!token && isChainManager(me) : !!token && !!me && !me.superAdmin && !!localityId;
+    offers && (kind === 'caleb' ? !!token && isChainManager(me) : !!token && !!me && !me.superAdmin && !!localityId);
   const [available, setAvailable] = useState(false);
   const [cityName, setCityName] = useState<string | null>(null);
   // Ville résolue par le serveur (`EntitlementsResponse.localityId`) : celle qui est activée, même si

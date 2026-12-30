@@ -87,7 +87,7 @@ export interface OutboxSnapshot {
   pending: OutboxItem[];
   rejected: RejectedItem[];
   syncing: boolean;
-  /** Dernier vidage arrêté par un 401. */
+  /** Dernier envoi (ou téléchargement) arrêté par un jeton refusé : 401, ou 403 sans code d'API ({@link isSessionRefusal}). */
   sessionExpired: boolean;
   lastFlushAt: string | null;
 }
@@ -366,6 +366,20 @@ export function toSendFailure(e: unknown): SendFailure {
   };
 }
 
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §10.2) — jeton refusé (mot de passe réinitialisé, compte désactivé, jeton périmé) :
+ * 401, ou 403 SANS code d'API, forme réelle d'un jeton refusé par ce serveur. Rien n'est jamais retiré de la file pour
+ * cela : il faut se reconnecter avec le même compte.
+ */
+export function isSessionRefusal(f: Pick<SendFailure, 'status' | 'code'>): boolean {
+  return f.status === 401 || (f.status === 403 && !(f.code && /^[A-Z][A-Z0-9_]*$/.test(f.code)));
+}
+
+/** L'orchestrateur a vu un téléchargement refusé (ou accepté) pour le jeton : même drapeau que la file. */
+export function reportSession(expired: boolean): void {
+  if (snapshot.ownerId && snapshot.sessionExpired !== expired) publish({ sessionExpired: expired });
+}
+
 let flushing: Promise<'idle' | 'done' | 'stopped'> | null = null;
 
 /**
@@ -460,7 +474,7 @@ async function runFlush(): Promise<'idle' | 'done' | 'stopped'> {
           );
           continue;
         }
-        if (failure.status === 401 && stillOurs()) publish({ sessionExpired: true });
+        if (isSessionRefusal(failure) && stillOurs()) publish({ sessionExpired: true });
         await noteFailure(batch, failure, stillOurs);
         return 'stopped';
       }

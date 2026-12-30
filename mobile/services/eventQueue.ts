@@ -172,7 +172,7 @@ export async function readLegacyEventQueue(): Promise<{
   return null;
 }
 
-/** §5.2 — supprime l'ancienne clé (après migration réussie, ou file d'un autre compte : E2). Ne lève jamais. */
+/** §5.2 — supprime l'ancienne clé (après migration réussie). Ne lève jamais. */
 export async function removeLegacyEventQueue(): Promise<void> {
   try {
     await AsyncStorage.removeItem(STORAGE_KEY);

@@ -22,8 +22,10 @@ import { Directory, File, Paths } from 'expo-file-system';
  *   <li>jamais de levée vers l'appelant pour une erreur de disque : lecture `null`, écriture `false` (la valeur reste
  *       en mémoire pour la session) ;</li>
  *   <li>RG-HL-31 : aucune fuite entre comptes. Toute donnée est rangée sous l'id du compte ; la prise de possession
- *       par un AUTRE compte purge tout le reste ({@link claimOfflineOwner}) ; une lecture ou une écriture pour un
- *       compte qui n'est pas le propriétaire courant est refusée (null / false).</li>
+ *       par un AUTRE compte purge les CACHES des autres ({@link claimOfflineOwner}) mais GARDE leurs ressources
+ *       d'écriture et `meta` (JP 29/12, contrat 29_12_2026/02 §10.3 : deux personnes sur un téléphone, rien n'est
+ *       perdu) ; une lecture ou une écriture pour un compte qui n'est pas le propriétaire courant est refusée
+ *       (null / false) : ces saisies ne sont ni lues, ni comptées, ni envoyées par un autre.</li>
  * </ul>
  */
 
@@ -43,7 +45,8 @@ export interface OwnedEnvelope<T> {
 
 /**
  * Ressources d'ÉCRITURE : gardées à la déconnexion (D-HL-12 : la file et les saisies partent à la prochaine connexion
- * du MÊME compte), purgées seulement quand un autre compte prend possession du téléphone.
+ * du MÊME compte) ET quand un autre compte prend possession du téléphone (JP 29/12, §10.3). Seule la suppression du
+ * compte ({@link purgeOwnerCompletely}) les efface.
  */
 // D-HL-15 (JP 07/12, avenant A1) : + magasins locaux des lots OFF-2..5.
 export const WRITE_RESOURCES: readonly string[] = [
@@ -77,6 +80,14 @@ const LEGACY_ACCOUNT_PREFIXES = [
   'shephr.teaching.pending.v1.',
   'shephr.study.leaderUnit.v1.',
 ];
+
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §10.3) — parmi elles, des SAISIES d'avant le socle, pas encore migrées : gardées pour
+ * leur compte, comme les ressources d'écriture.
+ */
+const LEGACY_WRITE_PREFIXES = ['shephr.studyDraft.v1.', 'shephr.teaching.pending.v1.'];
+/** Ancienne file des déclarations d'action (lot E6), un seul propriétaire à la fois (`ownerId` dans la valeur). */
+const LEGACY_EVENT_QUEUE = 'shephr.eventQueue.v1';
 
 function assertResource(resource: string) {
   if (!RESOURCE_NAME.test(resource)) throw new Error('OFFLINE_RESOURCE_NAME');
@@ -460,20 +471,46 @@ async function writeDiskOwner(ownerId: string): Promise<void> {
   }
 }
 
-/** Supprime tout ce qui n'appartient pas à `ownerId` : fichiers, clés web, mémoire, anciennes clés AsyncStorage. */
+/** Fichier d'une ressource gardée quand un autre compte prend le téléphone (`.json` ou `.json.tmp` orphelin). */
+function isKeptFile(name: string): boolean {
+  const m = /^(.+)\.json(\.tmp)?$/.exec(name);
+  return !!m && !isCacheResource(m[1]);
+}
+
+/** `{ownerId}.{resource}` d'une clé web ; un id de compte ne contient jamais de point. */
+function splitWebKey(key: string): { ownerId: string; resource: string } | null {
+  const rest = key.slice(WEB_PREFIX.length);
+  const dot = rest.indexOf('.');
+  return dot > 0 ? { ownerId: rest.slice(0, dot), resource: rest.slice(dot + 1) } : null;
+}
+
+/**
+ * Supprime les CACHES de tous les autres comptes : fichiers, clés web, mémoire, anciennes clés AsyncStorage. Leurs
+ * saisies (ressources d'écriture, `meta`, anciennes saisies) restent sur le disque, pour eux seuls (JP 29/12, §10.3).
+ */
 async function purgeOthers(ownerId: string): Promise<void> {
   try {
     if (IS_WEB) {
       const ls = webStorage();
       const mine = `${WEB_PREFIX}${ownerId}.`;
       webKeys()
-        .filter((k) => k !== WEB_OWNER_KEY && !k.startsWith(mine))
+        .filter((k) => {
+          if (k === WEB_OWNER_KEY || k.startsWith(mine)) return false;
+          const parts = splitWebKey(k);
+          return !parts || isCacheResource(parts.resource);
+        })
         .forEach((k) => ls?.removeItem(k));
     } else {
       const root = rootDir();
       if (root.exists) {
         for (const entry of root.list()) {
-          if (entry instanceof Directory && entry.name !== ownerId) entry.delete();
+          if (!(entry instanceof Directory) || entry.name === ownerId) continue;
+          let kept = false;
+          for (const child of entry.list()) {
+            if (child instanceof File && isKeptFile(child.name)) kept = true;
+            else child.delete();
+          }
+          if (!kept) entry.delete();
         }
       }
     }
@@ -486,7 +523,7 @@ async function purgeOthers(ownerId: string): Promise<void> {
     const keys = await AsyncStorage.getAllKeys();
     const foreign = keys.filter((k) => {
       const prefix = LEGACY_ACCOUNT_PREFIXES.find((p) => k.startsWith(p));
-      if (!prefix) return false;
+      if (!prefix || LEGACY_WRITE_PREFIXES.includes(prefix)) return false;
       const segment = k.slice(prefix.length).split('.')[0];
       return segment !== ownerId;
     });
@@ -498,7 +535,8 @@ async function purgeOthers(ownerId: string): Promise<void> {
 
 /**
  * Prise de possession du téléphone par `ownerId` (connexion, restauration de session) — §3.2.5. Même propriétaire :
- * mémorisé, rien d'autre. Sinon (absent ou autre compte) : tout le reste est supprimé, puis `owner.json` est écrit.
+ * mémorisé, rien d'autre. Sinon (absent ou autre compte) : les caches des autres sont supprimés, leurs saisies gardées
+ * (JP 29/12), puis `owner.json` est écrit.
  */
 export function claimOfflineOwner(ownerId: string): Promise<void> {
   const run = claimChain.then(async () => {
@@ -525,6 +563,87 @@ export function claimOfflineOwner(ownerId: string): Promise<void> {
 export async function purgeOfflineCaches(ownerId: string): Promise<void> {
   const names = await listOwnedResources(ownerId);
   await Promise.all(names.filter(isCacheResource).map((r) => removeOwned(ownerId, r)));
+}
+
+function hasUnsent(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const value = (JSON.parse(raw) as { value?: { pending?: unknown } } | null)?.value;
+    return Array.isArray(value?.pending) && value.pending.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §10.3) — y a-t-il des saisies en attente sur ce téléphone, tous comptes confondus sauf
+ * `exceptOwnerId` ? EXISTENCE seulement : ni nombre, ni compte, ni contenu ne sortent d'ici. Ne lève jamais.
+ */
+export async function hasPendingWritesOnPhone(exceptOwnerId: string | null = null): Promise<boolean> {
+  try {
+    if (IS_WEB) {
+      const ls = webStorage();
+      for (const k of webKeys()) {
+        const parts = splitWebKey(k);
+        if (parts?.resource === 'outbox' && parts.ownerId !== exceptOwnerId && hasUnsent(ls?.getItem(k))) return true;
+      }
+    } else {
+      const root = rootDir();
+      if (root.exists) {
+        for (const entry of root.list()) {
+          if (!(entry instanceof Directory) || entry.name === exceptOwnerId || !OWNER_ID.test(entry.name)) continue;
+          if (hasUnsent(await nativeRead(entry.name, 'outbox'))) return true;
+        }
+      }
+    }
+  } catch {
+    // Disque indisponible : on ne dit rien plutôt que d'alarmer.
+  }
+  try {
+    const raw = await AsyncStorage.getItem(LEGACY_EVENT_QUEUE);
+    const legacy = raw ? (JSON.parse(raw) as { ownerId?: unknown; pending?: unknown }) : null;
+    if (legacy && legacy.ownerId !== exceptOwnerId && Array.isArray(legacy.pending) && legacy.pending.length > 0) return true;
+  } catch {
+    // Illisible : comme s'il n'y avait rien.
+  }
+  return false;
+}
+
+/**
+ * JP 29/12 (§10.3) — « Supprimer mon compte » : TOUT ce que `ownerId` a laissé sur le téléphone disparaît, saisies
+ * comprises (le compte n'existe plus, elles ne partiraient jamais). Les autres comptes ne sont pas touchés. Appelée
+ * session libérée ({@link forgetOfflineMemory}). Ne lève jamais.
+ */
+export async function purgeOwnerCompletely(ownerId: string): Promise<void> {
+  if (!OWNER_ID.test(ownerId)) return;
+  const prefix = `${ownerId}/`;
+  // Une écriture partie avant la libération finit d'abord : elle ne doit pas recréer un fichier après la purge.
+  await Promise.all([...chains.entries()].filter(([k]) => k.startsWith(prefix)).map(([, c]) => c));
+  [...memory.keys()].filter((k) => k.startsWith(prefix)).forEach((k) => memory.delete(k));
+  try {
+    if (IS_WEB) {
+      const ls = webStorage();
+      webKeys()
+        .filter((k) => k !== WEB_OWNER_KEY && splitWebKey(k)?.ownerId === ownerId)
+        .forEach((k) => ls?.removeItem(k));
+    } else {
+      const dir = ownerDir(ownerId);
+      if (dir.exists) dir.delete();
+    }
+  } catch {
+    // Disque indisponible : rien n'est lisible par un autre compte pour autant.
+  }
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const gone = keys.filter((k) =>
+      LEGACY_ACCOUNT_PREFIXES.some((p) => k.startsWith(p) && k.slice(p.length).split('.')[0] === ownerId),
+    );
+    const raw = await AsyncStorage.getItem(LEGACY_EVENT_QUEUE);
+    if (raw && (JSON.parse(raw) as { ownerId?: unknown } | null)?.ownerId === ownerId) gone.push(LEGACY_EVENT_QUEUE);
+    if (gone.length > 0) await AsyncStorage.multiRemove(gone);
+  } catch {
+    // idem
+  }
 }
 
 /** Propriétaire courant connu en mémoire (null avant le premier claim). */

@@ -1,7 +1,9 @@
 import {
   claimOfflineOwner,
   forgetOfflineMemory,
+  hasPendingWritesOnPhone,
   purgeOfflineCaches,
+  purgeOwnerCompletely,
   readOwned,
 } from '@/services/offline/ownedStore';
 import { claimOutbox, getOutboxSnapshot, releaseOutbox, type OutboxItem } from '@/services/offline/outbox';
@@ -14,7 +16,8 @@ import { bindSyncSession, runSync, unbindSyncSession } from '@/services/offline/
  * pas touchée (CLAUDE.md point 5).
  *
  * <p>RG-HL-31 : la déconnexion purge les CACHES et garde les ÉCRITURES (file, copies et séances locales) pour le même
- * compte ; la prise de possession par un AUTRE compte purge tout.
+ * compte ; la prise de possession par un AUTRE compte purge les caches et GARDE elle aussi les écritures (JP 29/12,
+ * contrat 29_12_2026/02 §10.3) : elles partiront à la prochaine connexion de leur auteur, sous son jeton.
  *
  * <p>POINT D'ENREGISTREMENT des modules : {@link registerOfflineAccountHooks}. OFF-1 y branche `loadStudyLocal` et
  * `migrateStudyDrafts` (appelés à chaque prise de possession, après la file) et l'oubli de ses mémoires liées au compte
@@ -88,6 +91,17 @@ export async function purgeOfflineOnLogout(userId: string): Promise<void> {
   } catch {
     // Jamais bloquant pour la déconnexion.
   }
+}
+
+/** JP 29/12 (§10.3) — « Supprimer mon compte » : après la déconnexion, tout ce que ce compte a laissé est effacé. */
+export async function purgeOfflineAccount(userId: string): Promise<void> {
+  releaseOffline();
+  await purgeOwnerCompletely(userId);
+}
+
+/** JP 29/12 (§10.3) — écran de connexion : des saisies attendent-elles sur ce téléphone ? (existence seulement) */
+export function pendingWritesOnPhone(): Promise<boolean> {
+  return hasPendingWritesOnPhone(null);
 }
 
 /**

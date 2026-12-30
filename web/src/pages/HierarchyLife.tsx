@@ -23,6 +23,7 @@ import { StudyHierarchyBlock } from '../components/StudyHierarchyBlock';
 import { TeachingHierarchyBlock } from '../components/TeachingHierarchyBlock';
 import { useStudyAccess, useStudyMenuVisible } from '../utils/studyAccess';
 import { useTeachingAccess } from '../utils/teachingAccess';
+import { useOffersEnabled } from '../utils/offers';
 import { currentPeriod, periodRange, type Period } from '../utils/assemblyJournal';
 import { FEATURES } from '../config/features';
 
@@ -75,14 +76,16 @@ export function HierarchyLifePage() {
 
   const personal = personalQ.data;
   const hierarchyPlan = personal?.plans.find((p) => p.planCode === PLAN_DIRIGEANT_HIERARCHIE) ?? null;
-  const entitled = !!personal && personal.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) && !lockedByServer;
+  // JP 29/12 : offres coupées → la page s'ouvre pour tout dirigeant ; le serveur garde la portée.
+  const offers = useOffersEnabled();
+  const entitled = !offers || (!!personal && personal.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) && !lockedByServer);
   const data = hierarchyQ.data;
   const roots = data?.roots ?? [];
 
   let body;
-  if (personalQ.isLoading || hierarchyQ.isLoading) {
+  if ((offers && personalQ.isLoading) || hierarchyQ.isLoading) {
     body = <p style={{ color: 'var(--ink-500)' }}>{t('common.loading')}</p>;
-  } else if (personalQ.isError || hierarchyQ.isError || !personal || !data) {
+  } else if ((offers && (personalQ.isError || !personal)) || hierarchyQ.isError || !data) {
     body = (
       <div className="card empty">
         <div className="icon-wrap"><Icon name="hierarchy" size={26} /></div>
@@ -130,7 +133,7 @@ export function HierarchyLifePage() {
           {t('hierarchy.backToHome')}
         </Link>
         {/* D-ABO-29 (même mécanique que la ville) : l'annulation Stripe revient ici avec `?annule=1`. */}
-        {canceled && (
+        {canceled && offers && (
           <div role="status" style={{ background: 'var(--warn-bg)', color: 'var(--warn)', borderRadius: 'var(--radius)', padding: '12px 16px', fontSize: 14, marginBottom: 18, display: 'flex', gap: 10, alignItems: 'center' }}>
             <Icon name="info" size={16} />
             <span style={{ flex: 1 }}>{t('hierarchy.plan.canceledBanner')}</span>

@@ -160,7 +160,7 @@ function SyncLine({
 }) {
   const { t } = useLanguage();
   if (item.rejected) {
-    const reason = offlineFailureReason({ status: 200, code: item.rejected.code, message: item.rejected.message }, t);
+    const reason = offlineFailureReason({ status: 200, ...item.rejected }, t, 'answers' in item ? 'study.copy' : 'study.pilot');
     return (
       <View style={[styles.syncRow, styles.syncRejected]}>
         <Ionicons name="alert-circle-outline" size={16} color={colors.clay} />

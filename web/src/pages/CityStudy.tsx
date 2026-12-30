@@ -52,6 +52,7 @@ import { buildConsolidatedJournalHtml, currentPeriod, periodRange, type Period a
 import { defaultPeriod, periodBounds, type Period as EventPeriod } from '../utils/events';
 import { formatMeetingDate, type Translate } from '../utils/meetingReport';
 import { printHtml } from '../utils/printHtml';
+import { useOffersEnabled } from '../utils/offers';
 
 // ---------------------------------------------------------------------------------------------
 //  Suivi de l'étude à l'échelle de la VILLE — lot « pro-plan » PP-W1 (D-WEB-07, JP 27/10 ; contrat
@@ -217,6 +218,8 @@ export function CityStudyPage() {
   const { hasTeaching, isLoading: teachingLoading } = useTeachingAccess();
   const [moduleId, setModuleId] = useState('');
   const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
+  // JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées → chaque onglet s'ouvre, l'onglet Abonnement disparaît.
+  const offers = useOffersEnabled();
 
   // P-08 : Journal (module ASSEMBLY, gratuit et désactivable par ministère — D-OFF-01) et
   // Évènements (module EVENTS) suivent les mêmes gardes que leurs menus (Sidebar.tsx).
@@ -249,7 +252,7 @@ export function CityStudyPage() {
         localityId: l.localityId,
         localityName: l.localityName,
         assemblyCount: l.assemblyCount,
-        studyEntitled: l.entitled,
+        studyEntitled: !offers || l.entitled,
         journalEntitled: null,
         teachingEntitled: null,
         canSubscribe: l.canSubscribe,
@@ -262,7 +265,7 @@ export function CityStudyPage() {
         localityName: prev?.localityName ?? l.localityName,
         assemblyCount: prev?.assemblyCount ?? l.assemblyCount,
         studyEntitled: prev?.studyEntitled ?? null,
-        journalEntitled: l.entitled,
+        journalEntitled: !offers || l.entitled,
         teachingEntitled: null,
         canSubscribe: (prev?.canSubscribe ?? false) || l.canSubscribe,
       });
@@ -275,12 +278,12 @@ export function CityStudyPage() {
         assemblyCount: prev?.assemblyCount ?? l.assemblyCount,
         studyEntitled: prev?.studyEntitled ?? null,
         journalEntitled: prev?.journalEntitled ?? null,
-        teachingEntitled: l.entitled,
+        teachingEntitled: !offers || l.entitled,
         canSubscribe: (prev?.canSubscribe ?? false) || l.canSubscribe,
       });
     }
     return Array.from(byId.values());
-  }, [hasStudy, hasAssembly, hasTeaching, studyCitiesQ.data, journalCitiesQ.data, teachingCitiesQ.data]);
+  }, [offers, hasStudy, hasAssembly, hasTeaching, studyCitiesQ.data, journalCitiesQ.data, teachingCitiesQ.data]);
 
   const paramId = params.get('localityId') ?? '';
   const rawTab = params.get('tab') as Tab | null;
@@ -331,9 +334,9 @@ export function CityStudyPage() {
           ? city?.teachingEntitled != null
           : k === 'events'
             ? hasEvents
-            : true,
+            : offers,
   );
-  const tab: Tab = rawTab && available.includes(rawTab) ? rawTab : available[0] ?? 'subscription';
+  const tab: Tab = rawTab && available.includes(rawTab) ? rawTab : available[0] ?? (offers ? 'subscription' : 'events');
   const isStudyTab = STUDY_TABS.includes(tab);
 
   const setParam = (patch: Record<string, string | null>) => {
@@ -407,7 +410,7 @@ export function CityStudyPage() {
 
     return (
       <>
-        {canceled && (
+        {canceled && offers && (
           <div role="status" style={{ background: 'var(--warn-bg)', color: 'var(--warn)', borderRadius: 'var(--radius)', padding: '12px 16px', fontSize: 14, marginBottom: 18, display: 'flex', gap: 10, alignItems: 'center' }}>
             <Icon name="info" size={16} />
             <span style={{ flex: 1 }}>{t('cityStudy.canceledBanner')}</span>
@@ -470,7 +473,9 @@ export function CityStudyPage() {
           ))}
         </div>
 
-        {tab === 'subscription' ? (
+        {available.length === 0 ? (
+          <EmptyState title={t('cityStudy.unavailable')} text={t('cityStudy.unavailableHint')} />
+        ) : tab === 'subscription' ? (
           <SubscriptionTab city={city} />
         ) : tab === 'journal' ? (
           city.journalEntitled ? (

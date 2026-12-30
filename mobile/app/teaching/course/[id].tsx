@@ -6,6 +6,7 @@ import ScreenShell from '@/components/ScreenShell';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
+import { offersEnabled } from '@/services/offersSwitch';
 import ErrorBanner from '@/components/ErrorBanner';
 import TeachingJoinWall from '@/components/teaching/TeachingJoinWall';
 import { colors, fonts, radii } from '@/theme';
@@ -156,7 +157,8 @@ export default function TeachingCourseScreen() {
 
   const seeProgress = () => {
     // Serveur indisponible : la page de suivi tranche elle-même, son 403 y ramène le verrou.
-    if (!summary || summary.canSeeDetails) router.push('/hierarchie/vie');
+    // JP 29/12 : offres coupées, un résumé gardé d'avant (`canSeeDetails` faux) ne ferme plus la page.
+    if (!offersEnabled() || !summary || summary.canSeeDetails) router.push('/hierarchie/vie');
     else setShowLock(true);
   };
 

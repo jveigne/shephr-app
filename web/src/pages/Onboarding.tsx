@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon';
 import { Badge, Button, Field, Input, Picker, type PickerOption } from '../components/ui';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../hooks/useAuth';
-import { hasMemberSpace, hasMinistryAccess, isAttachedAccount } from '../services/authApi';
+import { hasMemberSpace, hasMinistryAccess, isAttachedAccount, isOrgDelegate } from '../services/authApi';
 import { safeDocumentNext } from '../utils/documents';
 import { fetchRequestContext, type RequestNodeOption } from '../services/structureRequestsApi';
 // Contact JExcellence — piloté depuis le back-office, même canal que la landing (JP 31/07).
@@ -105,6 +105,7 @@ export function OnboardingPage() {
       const fresh = await refreshMe();
       if (docNext && isAttachedAccount(fresh)) navigate(docNext, { replace: true });
       else if (hasMinistryAccess(fresh)) navigate('/dashboard', { replace: true });
+      else if (isOrgDelegate(fresh)) navigate('/organisation', { replace: true });
       else if (hasMemberSpace(fresh)) navigate('/my-goals', { replace: true });
       else push({ kind: 'error', title: t('join.notActiveYet') });
     } catch {
@@ -341,9 +342,8 @@ function SearchFlow({
   };
 
   /**
-   * Se déclarer dirigeant titularise sur-le-champ, et REMPLACE le titulaire s'il y en a un
-   * (JP 30/07). Sur une assemblée déjà dirigée, la modale bascule sur une confirmation
-   * explicite — elle ne bloque pas l'inscription, elle évite la reprise par mégarde.
+   * Se déclarer dirigeant prend effet sur-le-champ. Sur une assemblée déjà dirigée, on s'AJOUTE à la suite, sans
+   * remplacer personne (JP 29/12) : la modale le dit, elle ne bloque pas l'inscription.
    */
   const declareLeader = () => {
     if (!picked) return;

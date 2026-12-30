@@ -4,6 +4,7 @@ import { Icon } from '../components/Icon';
 import { useAuth } from '../hooks/useAuth';
 import { LangSwitch } from '../components/LangSwitch';
 import { contactMailto, contactWhatsapp, useContactSettings } from '../services/contactApi';
+import { useOffersEnabled } from '../utils/offers';
 
 
 function Feature({ icon, title, desc }: { icon: string; title: string; desc: string }) {
@@ -61,6 +62,7 @@ function Principle({ icon, title, desc }: { icon: string; title: string; desc: s
 }
 
 export function LandingPage() {
+  const offers = useOffersEnabled();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { ready, isAuthenticated, canAccessWeb } = useAuth();
@@ -311,9 +313,11 @@ export function LandingPage() {
                 atteignable publiquement depuis le site, sans connexion. */}
             {/* O12 (JP 27/10, plan 05) : l'ancienne section tarifs (zones A–D, `landing.pricing.*`) est
                 retirée ; les offres Caleb / Néhémie et ce qui reste gratuit sont présentés sur /offres. */}
-            <Link to="/offres" style={{ color: 'var(--ink-400)', fontSize: 13, textDecoration: 'none' }}>
-              {t('landing.footer.offers')}
-            </Link>
+            {offers && (
+              <Link to="/offres" style={{ color: 'var(--ink-400)', fontSize: 13, textDecoration: 'none' }}>
+                {t('landing.footer.offers')}
+              </Link>
+            )}
             <Link to="/privacy" style={{ color: 'var(--ink-400)', fontSize: 13, textDecoration: 'none' }}>
               {t('landing.footer.privacy')}
             </Link>

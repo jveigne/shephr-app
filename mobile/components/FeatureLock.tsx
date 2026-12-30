@@ -7,6 +7,8 @@ import { colors, fonts, radii } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { offersUrl, type OfferKey } from '@/constants/links';
+import { useOffersEnabled } from '@/services/offersSwitch';
+import Card from '@/components/Card';
 import { createHandoff } from '@/services/handoffApi';
 import CalebTrialButton from '@/components/CalebTrialButton';
 import PlanTrialButton from '@/components/PlanTrialButton';
@@ -67,6 +69,7 @@ export default function FeatureLock({
 }) {
   const { t } = useLanguage();
   const { token } = useAuth();
+  const offers = useOffersEnabled();
   // Un appui pendant la demande du jeton est ignoré (pas deux jetons, pas deux navigateurs).
   const opening = useRef(false);
   const openOffers = async () => {
@@ -87,6 +90,16 @@ export default function FeatureLock({
       opening.current = false;
     }
   };
+  // JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées, il n'y a plus de verrou d'offre. Un encart d'appoint
+  // disparaît ; à la place d'un écran entier, on n'arrive ici que sur un vrai refus du serveur, dit simplement.
+  if (!offers) {
+    return compact ? null : (
+      <Card variant="paper2" style={styles.refused}>
+        <Ionicons name="lock-closed-outline" size={24} color={colors.ink3} />
+        <Text style={styles.body}>{t('common.accessRefused')}</Text>
+      </Card>
+    );
+  }
   return (
     <View style={[styles.root, compact && styles.rootCompact]}>
       <FakePreview rows={compact ? 3 : 5} />
@@ -156,6 +169,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rootCompact: { minHeight: 200 },
+  refused: { marginTop: 16, padding: 24, alignItems: 'center', gap: 10 },
   preview: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingVertical: 18, gap: 14 },
   fakeRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   fakeName: { height: 12, borderRadius: 6, backgroundColor: colors.hairStrong },

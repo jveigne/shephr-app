@@ -185,7 +185,7 @@ export default function AssemblyGuestsScreen() {
         {st?.kind === 'rejected' ? (
           <>
             <Text style={[styles.rowMeta, styles.rejected]}>
-              {t('offline.assembly.notSent', { reason: offlineFailureReason(st.failure, t) })}
+              {t('offline.assembly.notSent', { reason: offlineFailureReason(st.failure, t, 'assembly.guest') })}
             </Text>
             <View style={styles.actions}>
               <Pressable hitSlop={6} onPress={() => void resendLocal('guest', g.clientId)}>

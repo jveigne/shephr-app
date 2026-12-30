@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,7 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,9 +21,16 @@ import { colors, fonts } from '@/theme';
 import { notify } from '@/utils/dialogs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
+import FirstPasswordChange from '@/components/auth/FirstPasswordChange';
 import SocialSignInButtons from '@/components/auth/SocialSignInButtons';
+import { pendingWritesOnPhone } from '@/services/offline/session';
 import { routeAfterLogin as goAfterLogin } from '@/utils/authRouting';
+import { isPasswordChangeRequired } from '@/utils/firstPasswordErrors';
 
+/**
+ * Connexion par adresse e-mail OU identifiant `prenom.nom` (JP 29/12, contrat 29_12_2026/02 §4) : le serveur juge, l'app
+ * n'exige ni « @ » ni longueur. Mot de passe provisoire → étape « Choisissez votre mot de passe » dans la même carte.
+ */
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const { login } = useAuth();
@@ -31,9 +38,23 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  /** Identifiant et mot de passe provisoire acceptés par le serveur : gardés en mémoire, le temps du changement. */
+  const [provisional, setProvisional] = useState<{ identifier: string; password: string } | null>(null);
+
+  // §10.3 : des saisies attendent sur ce téléphone, sans dire de qui (on ne sait pas encore qui se connecte).
+  const [writesWaiting, setWritesWaiting] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void pendingWritesOnPhone().then((v) => active && setWritesWaiting(v));
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
 
   const onSubmit = async () => {
-    if (!email.includes('@') || password.length < 6) {
+    if (!email.trim() || !password) {
       notify(t('common.appName'), t('auth.checkEmailPassword'));
       return;
     }
@@ -42,10 +63,14 @@ export default function LoginScreen() {
       const me = await login({ identifier: email.trim(), password });
       goAfterLogin(me);
     } catch (e: any) {
+      if (isPasswordChangeRequired(e)) {
+        setProvisional({ identifier: email.trim(), password });
+        return;
+      }
       // Sans e.response, la requête n'a pas atteint le backend (URL/réseau), ce n'est pas un 401.
       const msg = e?.response
         ? e.response.data?.message ?? t('auth.invalidCredentials')
-        : t('errors.serverUnreachable');
+        : t('auth.networkRequired');
       notify(t('auth.loginFailedTitle'), msg);
     } finally {
       setLoading(false);
@@ -74,70 +99,88 @@ export default function LoginScreen() {
           <View style={{ flex: 1, minHeight: 40 }} />
 
           <Card style={styles.card}>
-            <Label style={{ marginBottom: 6 }}>{t('auth.welcome')}</Label>
-            <Text style={styles.heading}>{t('auth.loginTitle')}</Text>
+            {writesWaiting && !provisional && <Text style={styles.waiting}>{t('auth.pendingWrites')}</Text>}
+            {provisional ? (
+              <FirstPasswordChange
+                identifier={provisional.identifier}
+                currentPassword={provisional.password}
+                onDone={goAfterLogin}
+                onCancel={() => {
+                  setProvisional(null);
+                  setPassword('');
+                }}
+              />
+            ) : (
+              <>
+                <Label style={{ marginBottom: 6 }}>{t('auth.welcome')}</Label>
+                <Text style={styles.heading}>{t('auth.loginTitle')}</Text>
 
-            {/* Apple (iOS) puis Google, au-dessus du formulaire ; rien sur web. */}
-            <SocialSignInButtons onSignedIn={goAfterLogin} disabled={loading} />
+                {/* Apple (iOS) puis Google, au-dessus du formulaire ; rien sur web. */}
+                <SocialSignInButtons onSignedIn={goAfterLogin} disabled={loading} />
 
-            <View style={{ gap: 12 }}>
-              <View>
-                <Label style={{ marginBottom: 6 }}>{t('auth.email')}</Label>
-                <Field
-                  value={email}
-                  onChangeText={setEmail}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  placeholder={t('auth.emailPlaceholder')}
+                <View style={{ gap: 12 }}>
+                  <View>
+                    <Label style={{ marginBottom: 6 }}>{t('auth.email')}</Label>
+                    <Field
+                      value={email}
+                      onChangeText={setEmail}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="username"
+                      textContentType="username"
+                      keyboardType="email-address"
+                      placeholder={t('auth.emailPlaceholder')}
+                    />
+                  </View>
+                  <View>
+                    <Label style={{ marginBottom: 6 }}>{t('auth.password')}</Label>
+                    <Field
+                      value={password}
+                      onChangeText={setPassword}
+                      secureTextEntry
+                      placeholder={t('auth.passwordPlaceholder')}
+                    />
+                  </View>
+                </View>
+
+                <Button
+                  label={t('auth.signIn')}
+                  onPress={onSubmit}
+                  loading={loading}
+                  fullWidth
+                  style={{ marginTop: 18 }}
+                  iconRight={<Ionicons name="arrow-forward" size={18} color={colors.white} />}
                 />
-              </View>
-              <View>
-                <Label style={{ marginBottom: 6 }}>{t('auth.password')}</Label>
-                <Field
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry
-                  placeholder={t('auth.passwordPlaceholder')}
-                />
-              </View>
-            </View>
 
-            <Button
-              label={t('auth.signIn')}
-              onPress={onSubmit}
-              loading={loading}
-              fullWidth
-              style={{ marginTop: 18 }}
-              iconRight={<Ionicons name="arrow-forward" size={18} color={colors.white} />}
-            />
+                <View style={styles.linksRow}>
+                  {/* Mot de passe oublié (18/10/2026) : l'identifiant déjà saisi suit dans le parcours. */}
+                  <Text
+                    style={styles.linkSub}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/(auth)/forgot-password',
+                        params: { identifier: email.trim() },
+                      })
+                    }
+                    accessibilityRole="link"
+                  >
+                    {t('auth.forgotPassword')}
+                  </Text>
+                </View>
 
-            <View style={styles.linksRow}>
-              {/* Mot de passe oublié (18/10/2026) : l'identifiant déjà saisi suit dans le parcours. */}
-              <Text
-                style={styles.linkSub}
-                onPress={() =>
-                  router.push({
-                    pathname: '/(auth)/forgot-password',
-                    params: { identifier: email.trim() },
-                  })
-                }
-                accessibilityRole="link"
-              >
-                {t('auth.forgotPassword')}
-              </Text>
-            </View>
-
-            <View style={styles.divider} />
-            <View style={styles.signupRow}>
-              <Text style={styles.signupHint}>{t('auth.noAccount')}</Text>
-              <Text
-                style={styles.signupLink}
-                onPress={() => router.push('/(auth)/signup')}
-              >
-                {t('auth.newAccount')}
-                <Ionicons name="arrow-forward" size={14} color={colors.moss} />
-              </Text>
-            </View>
+                <View style={styles.divider} />
+                <View style={styles.signupRow}>
+                  <Text style={styles.signupHint}>{t('auth.noAccount')}</Text>
+                  <Text
+                    style={styles.signupLink}
+                    onPress={() => router.push('/(auth)/signup')}
+                  >
+                    {t('auth.newAccount')}
+                    <Ionicons name="arrow-forward" size={14} color={colors.moss} />
+                  </Text>
+                </View>
+              </>
+            )}
           </Card>
 
           <Text style={styles.footer}>
@@ -199,6 +242,16 @@ const styles = StyleSheet.create({
     maxWidth: 260,
   },
   card: { paddingHorizontal: 20, paddingVertical: 22 },
+  waiting: {
+    fontFamily: fonts.sans,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: colors.earthDeep,
+    backgroundColor: colors.paper2,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
   heading: {
     fontFamily: fonts.serif,
     fontSize: 26,

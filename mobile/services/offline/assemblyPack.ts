@@ -32,9 +32,9 @@ import {
  * (au plus toutes les 6 h, forcée à la connexion et sur « Mettre à jour maintenant », `full: true`).
  *
  * <p>Sans le module `ASSEMBLY` (RG-06) ou sans rôle de dirigeant (`isLeaderRole`) : les caches `assembly.*` sont
- * retirés et la tâche RÉUSSIT. Sinon : assemblées, modules d'enseignement, puis pour au plus 5 assemblées (la gratuite
- * d'abord, puis celles où l'on écrit) effectif, personnes sans l'application, réunions de l'année, avancement ; puis le
- * détail des 5 réunions les plus récentes de l'assemblée gratuite — au plus 27 requêtes, jeton ÉPINGLÉ, écriture sous
+ * retirés et la tâche RÉUSSIT. Sinon : assemblées, modules d'enseignement, puis pour chaque assemblée où l'on écrit
+ * (toutes) et d'autres jusqu'à 5 : effectif, personnes sans l'application, réunions de l'année, avancement ; puis le
+ * détail des 5 réunions les plus récentes de la première — 4 requêtes par assemblée, jeton ÉPINGLÉ, écriture sous
  * `ctx.ownerId` seulement.
  *
  * <p>Par ressource : 403 de DROIT (Caleb échu…) ou 404 → ressource retirée, la tâche continue ; échec de transport,
@@ -42,6 +42,7 @@ import {
  * la tâche continue.
  */
 
+/** Au moins 5 assemblées gardées ; TOUTES celles où l'on écrit, quel qu'en soit le nombre (JP 29/12, §10.4). */
 const MAX_UNITS = 5;
 const MAX_DETAILS = 5;
 
@@ -83,10 +84,15 @@ async function fetchInto<T>(ownerId: string, resource: string, fetcher: () => Pr
   }
 }
 
-/** Assemblées retenues : la gratuite d'abord, puis celles où l'on écrit, puis les autres (ordre du serveur). */
+/**
+ * Assemblées retenues : celles où l'on écrit (la gratuite d'abord), puis les autres jusqu'à {@link MAX_UNITS}, dans
+ * l'ordre du serveur. JP 29/12 (contrat 29_12_2026/02 §10.4) : offres coupées, `free` vaut vrai partout — c'est
+ * `canWrite` qui décide, et une assemblée dirigée n'est jamais laissée de côté (CR à saisir hors ligne).
+ */
 export function packUnits(units: AssemblyUnit[]): AssemblyUnit[] {
-  const rank = (u: AssemblyUnit) => ((u.free ?? true) ? 0 : u.canWrite ? 1 : 2);
-  return [...units].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_UNITS);
+  const rank = (u: AssemblyUnit) => (u.canWrite ? 0 : 2) + ((u.free ?? true) ? 0 : 1);
+  const written = units.filter((u) => u.canWrite).length;
+  return [...units].sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(MAX_UNITS, written));
 }
 
 export const assemblyPackTask: DownloadTask = {

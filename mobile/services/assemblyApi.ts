@@ -38,6 +38,35 @@ export interface AssemblyUnit {
   member: boolean;
   /** D-ETU-24 (JP 21/10) : langue de l'assemblée (défaut FR). */
   language: Language;
+  // JP 29/12 (contrat 29_12_2026/02 §6.9) — ajouts ; absents d'un serveur antérieur et d'une liste gardée d'avant.
+  status?: AssemblyStatus;
+  /** Jour d'effet du statut (`AAAA-MM-JJ`) ; après ce jour, une assemblée non active n'accepte plus de saisie. */
+  statusEffectiveDate?: string | null;
+  /** Dirigeant principal ; null = « sans dirigeant ». */
+  principalName?: string | null;
+  coLeaders?: AssemblyCoLeader[] | null;
+  quartierName?: string | null;
+  teamName?: string | null;
+  centreName?: string | null;
+}
+
+export type AssemblyStatus = 'ACTIVE' | 'INACTIVE' | 'FERMEE';
+
+export interface AssemblyCoLeader {
+  fullName: string;
+  coRole: 'FRACTION_DU_PAIN' | 'MESSAGE' | 'ASPECTS_PRATIQUES' | 'AUTRE' | null;
+  /** Libellé libre d'un rôle « Autre ». */
+  coRoleLabel: string | null;
+}
+
+export const STOP_REASONS = ['PLUS_DE_MEMBRES', 'DIRIGEANT_PARTI', 'DEMENAGEMENT', 'FUSION', 'AUTRE'] as const;
+export type StopReason = (typeof STOP_REASONS)[number];
+
+/** Mirrors com.excellence.back.org.city.CityDtos.StopReportRequest */
+export interface StopReportRequest {
+  sinceDate: string;
+  reason: StopReason | null;
+  comment: string | null;
 }
 
 /** Mirrors com.excellence.back.assembly.AssemblyDtos.RosterEntry */
@@ -282,6 +311,47 @@ const BASE = '/api/church/assembly';
  * (`lotKit.pinned`). Absent : comportement inchangé.
  */
 export type AssemblyCallConfig = Pick<AxiosRequestConfig, 'headers' | 'timeout'>;
+
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §6.5) — le dirigeant SIGNALE l'arrêt de son assemblée ; un administrateur de la ville
+ * décide du statut. Avec du réseau seulement, jamais mis en file.
+ */
+export async function reportAssemblyStop(unitId: string, body: StopReportRequest): Promise<void> {
+  await apiClient.post(`/api/church/org/assemblies/${unitId}/stop-reports`, body);
+}
+
+/** Mirrors com.excellence.back.org.city.CityDtos.Member (champs utiles ici). */
+export interface AssemblyMember {
+  id: string;
+  fullName: string;
+  isLeader: boolean;
+  active: boolean;
+}
+
+export async function listAssemblyMembers(unitId: string): Promise<AssemblyMember[]> {
+  const { data } = await apiClient.get<AssemblyMember[]>(`/api/church/org/assemblies/${unitId}/members`);
+  return data;
+}
+
+/** JP 29/12 : un dirigeant nomme dirigeant un membre de son assemblée (à la suite des autres). */
+export async function appointAssemblyLeader(unitId: string, userId: string): Promise<void> {
+  await apiClient.post(`/api/church/org/assemblies/${unitId}/co-leaders`, { userId });
+}
+
+const STOP_REPORT_CODES = [
+  'STOP_REPORT_PENDING',
+  'ASSEMBLY_NOT_ACTIVE',
+  'START_DATE_INVALID',
+  'UNIT_STATUS_COMMENT_REQUIRED',
+  'UNAUTHORIZED_ACCESS',
+];
+
+export function stopReportErrorMessage(e: any, t: (k: string) => string): string {
+  if (!e?.response) return t('offline.onlineOnlyHint');
+  const code = e.response.data?.error;
+  if (STOP_REPORT_CODES.includes(code)) return t(`assemblyLife.stop.errors.${code}`);
+  return e.response.data?.message ?? t('assemblyLife.stop.errors.generic');
+}
 
 export async function listAssemblyUnits(cfg?: AssemblyCallConfig): Promise<AssemblyUnit[]> {
   const { data } = await apiClient.get<AssemblyUnit[]>(`${BASE}/units`, cfg);

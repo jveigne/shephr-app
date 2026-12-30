@@ -1,5 +1,5 @@
 import type { NavigateFunction } from 'react-router-dom';
-import { hasMemberSpace, hasMinistryAccess, type MeResponse } from '../services/authApi';
+import { hasMemberSpace, hasMinistryAccess, isOrgDelegate, type MeResponse } from '../services/authApi';
 import { safeDocumentNext } from './documents';
 
 /**
@@ -30,6 +30,16 @@ export const isBillingPath = (p: string) =>
   p.startsWith('/offres?');
 
 /**
+ * Espace d'accueil d'un compte connecté. JP 29/12 (contrat 29_12_2026/02 §11.1 n°2) : un administrateur
+ * de ville ou d'équipe sans rôle de dirigeant arrive sur Organisation.
+ */
+export function homePath(me: MeResponse | null): '/dashboard' | '/organisation' | '/my-goals' | '/join' {
+  if (hasMinistryAccess(me)) return '/dashboard';
+  if (isOrgDelegate(me)) return '/organisation';
+  return hasMemberSpace(me) ? '/my-goals' : '/join';
+}
+
+/**
  * Issue du routage :
  * - `welcome` : navigation faite vers un espace (l'appelant peut afficher le toast de bienvenue) ;
  * - `join` : navigation faite vers l'onboarding `/join` (aucun rattachement) ;
@@ -50,8 +60,10 @@ export function routeAfterLogin(
   }
   const noAttachmentAtAll =
     !me.superAdmin &&
-    me.goalRole == null &&
-    me.donationRole == null &&
+    !isOrgDelegate(me) &&
+    // JP 29/12 : un administrateur peut créer un compte MEMBRE sans assemblée ; il la choisit ici, comme un inscrit.
+    (me.goalRole == null || me.goalRole === 'MEMBRE') &&
+    (me.donationRole == null || me.donationRole === 'MEMBRE') &&
     me.goalUnitId == null &&
     me.donationUnitId == null;
   // D-WEB-04 (JP 27/10) : retour sur le lecteur d'un document (`/d/{slug}`, page publique) pour
@@ -69,6 +81,11 @@ export function routeAfterLogin(
   if (hasMinistryAccess(me)) {
     // Comportement actuel : accès Web Espace ministère.
     navigate(nextPath ?? '/dashboard', { replace: true });
+    return 'welcome';
+  }
+  if (isOrgDelegate(me)) {
+    // Une page de l'espace membre reste joignable par `next` : MemberShell arbitre.
+    navigate(nextPath ?? '/organisation', { replace: true });
     return 'welcome';
   }
   if (hasMemberSpace(me)) {

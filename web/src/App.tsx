@@ -35,6 +35,7 @@ import { MonMinisterePage } from './pages/MonMinistere';
 import { PaysPage } from './pages/Pays';
 import { ZonesPage } from './pages/Zones';
 import { LocalitesPage } from './pages/Localites';
+import { OrganisationPage } from './pages/Organisation';
 import { UnitesPage } from './pages/Unites';
 import { ExportsPage } from './pages/Exports';
 import { HierarchyPage } from './pages/Hierarchy';
@@ -207,6 +208,9 @@ export function App() {
                 <Route path="/teaching/course/:id" element={<TeachingCoursePage />} />
                 <Route path="/teaching/chapter/:id" element={<TeachingChapterPage />} />
                 <Route path="/teaching/:id" element={<TeachingCourseRedirect />} />
+                {/* JP 29/12 (contrat 29_12_2026/02 §11.1) : organisation et administration d'une ville — aussi pour
+                    un administrateur de ville ou d'équipe sans rôle de dirigeant (garde d'AppShell). */}
+                <Route path="/organisation" element={<OrganisationPage />} />
                 <Route path="/users" element={<UsersPage />} />
                 <Route path="/structure/ministeres" element={<MonMinisterePage />} />
                 <Route path="/structure/pays" element={<PaysPage />} />

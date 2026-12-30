@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from './apiClient';
+import { noteOffers } from '../utils/offers';
 import { DEFAULT_CONTACT_EMAIL, DEFAULT_CONTACT_WHATSAPP_NUMBER } from '../constants/contact';
 
 /**
@@ -20,6 +21,8 @@ export interface ContactSettings {
   paymentWhatsappNumber?: string | null;
   /** `https://wa.me/{numéro}` composé par le serveur, `null` sans numéro. */
   paymentWhatsappUrl?: string | null;
+  /** JP 29/12, contrat 29_12_2026/02 §3.1 — « Offres actives » ; absent d'un serveur antérieur (= `true`). */
+  offersEnabled?: boolean;
 }
 
 const FALLBACK: ContactSettings = {
@@ -45,6 +48,7 @@ export const getContactSettings = (): ContactSettings => current;
 /** Endpoint PUBLIC : consultable avant connexion (landing, suppression de compte). */
 export async function fetchContactSettings(): Promise<ContactSettings> {
   const { data } = await apiClient.get<ContactSettings>('/api/app/contact');
+  noteOffers(data);
   return data;
 }
 

@@ -1,3 +1,4 @@
+import { keptUntilRemoved } from '@/utils/closedOnDate';
 import { newEventClientId } from '@/services/eventQueue';
 import {
   dismissRejected,
@@ -14,8 +15,8 @@ import type { AssemblyGuestKind } from '@/services/assemblyApi';
 
 /**
  * D-HL-16 / D-HL-21 / D-HL-22 (JP 07/12, lot OFF-3, contrat 07_12_2026/04 §6.4) — MAGASIN LOCAL de la Vie d'assemblée
- * (`assembly.local`, ressource d'ÉCRITURE de l'`ownedStore` : gardée à la déconnexion, purgée si un AUTRE compte prend
- * le téléphone). Toute écriture du lot y est d'abord enregistrée, PUIS mise en file (`touchOutbox`) : l'écran ne
+ * (`assembly.local`, ressource d'ÉCRITURE de l'`ownedStore` : gardée à la déconnexion et si un AUTRE compte prend
+ * le téléphone, JP 29/12). Toute écriture du lot y est d'abord enregistrée, PUIS mise en file (`touchOutbox`) : l'écran ne
  * attend jamais le serveur (RG-HL-41). Le corps est construit à l'envoi depuis ce magasin (RG-HL-43,
  * `services/offline/assemblySync.ts`).
  *
@@ -608,7 +609,7 @@ async function purge(): Promise<void> {
   const v = value();
   const refs = new Set(Object.values(v.meetings).flatMap((m) => m.state.guestRefs));
   const oldRejected = (o: { rejected: SendFailure | null; rejectedAt?: string | null; changedAt: string }) =>
-    !!o.rejected && now - Date.parse(o.rejectedAt ?? o.changedAt) > PURGE_REJECTED_MS;
+    !!o.rejected && !keptUntilRemoved(o.rejected) && now - Date.parse(o.rejectedAt ?? o.changedAt) > PURGE_REJECTED_MS;
   const guests = Object.values(v.guests)
     .filter((g) => oldRejected(g) || (!!g.serverId && !isPending(g) && !refs.has(localRef(g.clientId))))
     .map((g) => g.clientId);

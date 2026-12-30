@@ -8,6 +8,7 @@ import Chip from '@/components/Chip';
 import Label from '@/components/Label';
 import SelectField from '@/components/SelectField';
 import ErrorBanner from '@/components/ErrorBanner';
+import AssemblyInfoCard from '@/components/AssemblyInfoCard';
 import CalebAssemblyLock from '@/components/CalebAssemblyLock';
 import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -371,6 +372,9 @@ export default function AssemblyIndexScreen() {
               elle est sélectionnée et le verrou plein suffit. */}
           {requestedLocked && !lockedSel && <CalebAssemblyLock compact />}
 
+          {/* JP 29/12 (contrat 29_12_2026/02 §10.5) : statut et dirigeants, avec la date des données reçues. */}
+          {unit && !unitLocked && <AssemblyInfoCard unit={unit} savedAt={unitsRes.savedAt} onChanged={() => void unitsRes.refresh()} />}
+
           {unitLocked ? (
             <CalebAssemblyLock />
           ) : (
@@ -602,7 +606,7 @@ function LocalBadge({ status, t }: { status: LocalStatus; t: T }) {
   return (
     <Text style={[styles.localBadge, rejected && styles.localBadgeRejected]} numberOfLines={2}>
       {rejected
-        ? t('offline.assembly.notSent', { reason: offlineFailureReason(status.failure, t) })
+        ? t('offline.assembly.notSent', { reason: offlineFailureReason(status.failure, t, 'assembly.meeting') })
         : t('offline.assembly.localDraft')}
     </Text>
   );

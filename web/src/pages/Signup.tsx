@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon';
 import { LangSwitch } from '../components/LangSwitch';
 import { Button, Field, Input } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
-import { hasMemberSpace, hasMinistryAccess, isAttachedAccount, type AuthResponse, type MeResponse } from '../services/authApi';
+import { hasMemberSpace, hasMinistryAccess, isAttachedAccount, isOrgDelegate, type AuthResponse, type MeResponse } from '../services/authApi';
 import { safeDocumentNext } from '../utils/documents';
 import { isBillingPath, routeAfterLogin, safeNext } from '../utils/authRouting';
 import { SocialSignInButtons } from '../components/SocialSignInButtons';
@@ -63,6 +63,7 @@ export function SignupPage() {
     if (billingNext) return navigate(billingNext, { replace: true });
     if (docNext && isAttachedAccount(me)) return navigate(docNext, { replace: true });
     if (hasMinistryAccess(me)) return navigate('/dashboard', { replace: true });
+    if (isOrgDelegate(me)) return navigate('/organisation', { replace: true });
     if (hasMemberSpace(me)) return navigate('/my-goals', { replace: true });
     return navigate(joinPath, { replace: true });
   };

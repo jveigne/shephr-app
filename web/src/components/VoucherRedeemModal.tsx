@@ -5,6 +5,7 @@ import { Button, Field, Input, Modal, Picker } from './ui';
 import { Icon } from './Icon';
 import { normalizeVoucherCode, redeemVoucher, type VoucherRedemption } from '../services/billingApi';
 import { billingErrMsg } from '../pages/Billing';
+import { useOffersEnabled } from '../utils/offers';
 
 // ---------------------------------------------------------------------------------------------
 //  « J'ai un code » — saisie d'un code d'activation (voucher), plan 05 §3.6, D-OFF-08 (JP 27/10).
@@ -89,6 +90,7 @@ export function VoucherRedeemModal({
   const [code, setCode] = useState('');
   const [cityId, setCityId] = useState('');
   const [receipt, setReceipt] = useState<VoucherRedemption | null>(null);
+  const offers = useOffersEnabled();
 
   const needsCity = plan === 'nehemie';
   const singleCity = needsCity && cities.length === 1 ? cities[0] : null;
@@ -153,6 +155,8 @@ export function VoucherRedeemModal({
       </Modal>
     );
   }
+
+  if (!offers) return null;
 
   const canSend = normalized.length > 0 && (!needsCity || !!chosenCity) && !redeemM.isPending;
 

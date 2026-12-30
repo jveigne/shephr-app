@@ -2,7 +2,15 @@ import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { META_RESOURCE, readOwned, writeOwned } from '@/services/offline/ownedStore';
 import { getNetworkSnapshot, isTransportFailure, reportTransport } from '@/services/offline/network';
-import { flushOutbox, getOutboxSnapshot, nextOutboxAttemptAt, onOutboxTouched } from '@/services/offline/outbox';
+import {
+  flushOutbox,
+  getOutboxSnapshot,
+  isSessionRefusal,
+  nextOutboxAttemptAt,
+  onOutboxTouched,
+  reportSession,
+  toSendFailure,
+} from '@/services/offline/outbox';
 
 /**
  * D-HL-11 (JP 07/12, lot OFF-0) — ORCHESTRATEUR du socle hors ligne (contrat 07_12_2026/02 §3.6).
@@ -210,6 +218,7 @@ async function pass(reason: SyncReason): Promise<void> {
           await task.run({ ownerId, token, force });
           if (!live()) return;
           reportTransport(true);
+          reportSession(false);
           if (task.full) ranFull = true;
           meta = { ...meta, lastTaskRunAt: { ...meta.lastTaskRunAt, [task.id]: new Date().toISOString() } };
           await writeOwned<SyncMeta>(ownerId, META_RESOURCE, meta);
@@ -225,7 +234,11 @@ async function pass(reason: SyncReason): Promise<void> {
           // Avenant A2 (D-HL-29, JP 07/12, contrat 04 §14.F) : seule une RÉPONSE HTTP dit quelque chose du réseau. Une
           // erreur sans réponse qui n'est pas un échec de transport (ex. « compte pas encore connu » juste après la
           // connexion, tâche retentée) ne doit pas faire passer l'application « hors ligne » 60 s (RG-HL-35 / 46).
-          if ((e as { response?: unknown } | null)?.response) reportTransport(true);
+          if ((e as { response?: unknown } | null)?.response) {
+            reportTransport(true);
+            // JP 29/12 (§10.2) : jeton refusé (mot de passe réinitialisé…) → « Se reconnecter », rien n'est effacé.
+            if (isSessionRefusal(toSendFailure(e))) reportSession(true);
+          }
         }
       }
       // 3. « Dernière mise à jour complète » : toutes les tâches `full` réussies dans ce passage ou encore à jour (dans

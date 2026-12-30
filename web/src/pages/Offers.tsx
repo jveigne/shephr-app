@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useIsFetching, useMutation, useQuery } from '@tanstack/react-query';
 import { Badge, Button, Picker } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LangSwitch } from '../components/LangSwitch';
 import { VoucherRedeemModal, type VoucherCity } from '../components/VoucherRedeemModal';
 import { useAuth } from '../hooks/useAuth';
-import { hasMemberSpace, hasMinistryAccess } from '../services/authApi';
+import { hasMinistryAccess } from '../services/authApi';
+import { homePath } from '../utils/authRouting';
+import { useOffersEnabled } from '../utils/offers';
 import {
   checkout,
   getPublicPlans,
@@ -24,7 +26,7 @@ import {
   getPersonalEntitlements,
 } from '../services/entitlementsApi';
 import { listStudyLocalities } from '../services/assemblyApi';
-import { useContactSettings } from '../services/contactApi';
+import { fetchContactSettings, useContactSettings } from '../services/contactApi';
 import { useHandoffExchange } from '../utils/handoff';
 import { localPriceForPeriod, mobileMoneyMessage, mobileMoneyUrl } from '../utils/mobileMoney';
 import { SOCIAL_SIGN_IN_CONFIGURED } from '../config/oauth';
@@ -142,7 +144,20 @@ function scrollToId(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées → l'adresse /offres renvoie à l'accueil, sans
+ * message. Tant que rien n'est su du serveur, on attend sa réponse plutôt que de renvoyer à tort.
+ */
 export function OffersPage() {
+  const offers = useOffersEnabled();
+  const contactQ = useQuery({ queryKey: ['app', 'contact'], queryFn: fetchContactSettings, staleTime: 5 * 60 * 1000, retry: 1 });
+  const { ready, isAuthenticated, me } = useAuth();
+  if (offers) return <OffersContent />;
+  if (contactQ.isLoading || !ready) return null;
+  return <Navigate to={isAuthenticated ? homePath(me) : '/'} replace />;
+}
+
+function OffersContent() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const target = params.get('offer');
@@ -182,7 +197,7 @@ export function OffersPage() {
     return () => window.clearTimeout(id);
   }, [target, layoutSettled]);
 
-  const home = hasMinistryAccess(me) ? '/dashboard' : hasMemberSpace(me) ? '/my-goals' : '/join';
+  const home = homePath(me);
   const who = me?.username ?? me?.email ?? me?.fullName ?? '';
 
   const actionsFor = (kind: OfferKind, dark: boolean): ReactNode =>

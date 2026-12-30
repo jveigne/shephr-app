@@ -90,6 +90,8 @@ export interface LocalLabels {
 export interface LocalRejection {
   code: string | null;
   message: string | null;
+  /** JP 29/12 : `details` du serveur (`ASSEMBLY_CLOSED_ON_DATE` : statut et jour d'effet) ; absent d'un refus d'avant. */
+  details?: Record<string, unknown> | null;
   at: string;
 }
 
@@ -1018,7 +1020,7 @@ export async function applySyncResult(clientId: string, result: StudyOfflineSync
 /** REJECTED — l'objet garde ses données et porte la raison jusqu'au retrait de « Non synchronisé ». */
 export async function markRejected(clientId: string, failure: SendFailure): Promise<void> {
   await serial(async () => {
-    const rejected: LocalRejection = { code: failure.code, message: failure.message, at: new Date().toISOString() };
+    const rejected: LocalRejection = { code: failure.code, message: failure.message, details: failure.details ?? null, at: new Date().toISOString() };
     let changed = false;
     const pilots = snapshot.pilots.map((p) => (p.clientId === clientId ? ((changed = true), { ...p, rejected }) : p));
     const copies = snapshot.copies.map((c) => (c.clientId === clientId ? ((changed = true), { ...c, rejected }) : c));

@@ -12,6 +12,7 @@ import {
   fetchMe,
   hasMemberSpace,
   hasMinistryAccess,
+  isOrgDelegate,
   login as loginRequest,
   register as registerRequest,
   type MeResponse,
@@ -20,6 +21,7 @@ import {
 } from '../services/authApi';
 import { getAuthToken, setAuthToken, setSessionExpiredHandler } from '../services/apiClient';
 import { applyUserLanguage } from '../i18n';
+import { subscribeOffers } from '../utils/offers';
 
 interface AuthState {
   ready: boolean;
@@ -30,7 +32,10 @@ interface AuthState {
 
 interface AuthContextValue extends AuthState {
   isAuthenticated: boolean;
-  /** True when the user may access the Web Espace ministère (dirigeant+ or superAdmin). */
+  /**
+   * True when the user may access the Web Espace ministère (dirigeant+ or superAdmin), or administers a
+   * city or a team (JP 29/12) — a delegate without leader role only reaches Organisation (AppShell).
+   */
   canAccessWeb: boolean;
   /** Feature A — espace membre minimal « Mes objectifs » (MEMBRE Goals rattaché à une assemblée). */
   canAccessMemberSpace: boolean;
@@ -96,6 +101,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
+  // JP 29/12 (contrat 29_12_2026/02 §3.6) : l'interrupteur des offres a basculé → les refus gardés en cache
+  // n'ont plus la même lecture, on relit tout.
+  useEffect(() => subscribeOffers(() => void queryClient.invalidateQueries()), [queryClient]);
+
   const establishSession = useCallback(async (token: string) => {
     // Cache vierge pour le nouvel utilisateur : pas de fuite des données du compte précédent
     // (listes scopées par périmètre — un chef de zone ne doit pas voir le cache d'un coordinateur).
@@ -133,7 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthContextValue = {
     ...state,
     isAuthenticated: !!state.token,
-    canAccessWeb: hasMinistryAccess(state.me),
+    canAccessWeb: hasMinistryAccess(state.me) || isOrgDelegate(state.me),
     canAccessMemberSpace: hasMemberSpace(state.me),
     login,
     register,

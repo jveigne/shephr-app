@@ -25,7 +25,7 @@ import { useTeachingMenu } from './utils/teachingAccess';
 export function MemberShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { ready, isAuthenticated, canAccessMemberSpace, me, logout } = useAuth();
+  const { ready, isAuthenticated, canAccessMemberSpace, canAccessWeb, me, logout } = useAuth();
   const { t, i18n } = useTranslation();
   const [navOpen, setNavOpen] = useState(false);
   const modulesQ = useQuery({
@@ -152,6 +152,13 @@ export function MemberShell() {
                 >
                   <Icon name="fileText" size={18} />
                   <span>{t('nav.documents')}</span>
+                </NavLink>
+              )}
+              {/* JP 29/12 (contrat 29_12_2026/02 §11.1 n°2) : un membre peut administrer sa ville ou son équipe. */}
+              {canAccessWeb && (
+                <NavLink to="/organisation" className="nav-item">
+                  <Icon name="tree" size={18} />
+                  <span>{t('nav.organisation')}</span>
                 </NavLink>
               )}
               <NavLink

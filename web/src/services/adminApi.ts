@@ -1,3 +1,4 @@
+import type { AssemblyStatus } from './organisationApi';
 import { apiClient } from './apiClient';
 import type { PageResponse } from './donationApi';
 import type { Language, ModuleRole } from './authApi';
@@ -350,6 +351,8 @@ export interface UnitResponse {
   type: UnitType;
   joinCode: string;
   active: boolean;
+  /** JP 29/12 (contrat 29_12_2026/02 §8) — absent d'un serveur antérieur : se déduit alors de `active`. */
+  status?: AssemblyStatus;
   /** D-ETU-24 (JP 21/10) : langue de l'assemblée (`FR` par défaut). */
   language: Language;
   createdAt: string;

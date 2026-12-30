@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon';
 import { LangSwitch } from '../components/LangSwitch';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../hooks/useAuth';
-import { hasMemberSpace, hasMinistryAccess } from '../services/authApi';
+import { hasMemberSpace, hasMinistryAccess, isOrgDelegate } from '../services/authApi';
 import {
   downloadInvoicePdf,
   getMySubscription,
@@ -19,6 +19,7 @@ import {
   type BillingSubscriptionStatus,
 } from '../services/billingApi';
 import { saveBlob } from '../utils/download';
+import { useOffersEnabled } from '../utils/offers';
 
 // ---------------------------------------------------------------------------------------------
 //  Abonnements payants — lot ABO4 (§6.1 du plan du 23/10, contrat `02_Contrat_API_Abonnements.md`).
@@ -161,6 +162,7 @@ function useRequireSession(): boolean {
 function useHomePath(): string {
   const { me } = useAuth();
   if (hasMinistryAccess(me)) return '/dashboard';
+  if (isOrgDelegate(me)) return '/organisation';
   if (hasMemberSpace(me)) return '/my-goals';
   return '/join';
 }
@@ -173,6 +175,7 @@ const POLL_MS = 3000;
 const POLL_MAX = 10;
 
 export function BillingReturnPage() {
+  const offers = useOffersEnabled();
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const ref = searchParams.get('ref') ?? '';
@@ -271,7 +274,7 @@ export function BillingReturnPage() {
         <Banner tone="err">{t('billing.return.notCompleted')}</Banner>
         <p>
           {/* D-ABO-29 : un plan se souscrit depuis le suivi de la ville ; O12 (plan 05) : les offres sont sur /offres. */}
-          {cityLink ?? (
+          {cityLink ?? (offers &&
             <Link to="/offres" style={{ color: 'var(--green-700)', fontWeight: 600 }}>{t('billing.return.backToOffers')}</Link>
           )}
         </p>
@@ -292,6 +295,7 @@ export function BillingReturnPage() {
 // ---------------------------------------------------------------------------------------------
 
 export function MySubscriptionsPage() {
+  const offers = useOffersEnabled();
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { push } = useToast();
@@ -361,7 +365,7 @@ export function MySubscriptionsPage() {
       <PageTitle title={t('billing.mine.title')} sub={t('billing.mine.subtitle')} />
       <p style={{ margin: '-8px 0 22px', fontSize: 14, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
         <Link to={home} style={{ color: 'var(--green-700)', fontWeight: 600 }}>{t('billing.mine.backToSpace')}</Link>
-        <Link to="/offres" style={{ color: 'var(--green-700)', fontWeight: 600 }}>{t('billing.mine.seeOffers')}</Link>
+        {offers && <Link to="/offres" style={{ color: 'var(--green-700)', fontWeight: 600 }}>{t('billing.mine.seeOffers')}</Link>}
       </p>
 
       <h2 style={{ fontFamily: 'var(--font-serif)', fontWeight: 500, fontSize: 20, color: 'var(--green-800)', margin: '0 0 12px' }}>

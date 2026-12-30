@@ -37,6 +37,7 @@ import {
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { listTeachingCourses, type TeachingCourseSummary } from '@/services/assemblyApi';
 import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useOffersEnabled } from '@/services/offersSwitch';
 import { useNetworkStatus } from '@/services/offline/network';
 import { TEACHING_COURSES, TEACHING_COURSES_MAX_AGE } from '@/services/offline/teachingLocal';
 import {
@@ -115,6 +116,7 @@ export default function HierarchyLifeScreen() {
     ({ timeout }) => getPersonalEntitlements({ timeout }),
     { maxAgeMs: LEAD_AGE_SHORT, onFetched: (owner, p) => applyPersonalEntitlements(owner, p.codes) },
   );
+  const offers = useOffersEnabled();
   const locks = useLeadLocks();
   const treeRes = useLeadResource<LeaderHierarchyResponse>(
     LEAD_HIER_TREE,
@@ -137,7 +139,9 @@ export default function HierarchyLifeScreen() {
     ? personalRes.data.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ? 'open' : 'locked'
     : null;
   const access: Access =
-    locks === null
+    !offers
+      ? 'open' // JP 29/12 : offres coupées, même hors ligne et droit jamais lu
+      : locks === null
       ? 'unknown'
       : locks.caleb || lockedNow
         ? 'locked'
@@ -160,7 +164,7 @@ export default function HierarchyLifeScreen() {
   const open = access === 'open';
   const assemblyEnabled = open && isLeader && hasAssembly;
   const asm = useAssemblyHierarchyStats(assemblyEnabled, refreshKey, period);
-  const locked = access === 'locked' || (assemblyEnabled && asm.denied);
+  const locked = offers && (access === 'locked' || (assemblyEnabled && asm.denied));
 
   const onRefresh = async () => {
     setRefreshing(true);

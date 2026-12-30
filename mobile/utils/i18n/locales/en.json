@@ -29,7 +29,8 @@
     "allF": "All",
     "choose": "Choose…",
     "monthsLong": "January,February,March,April,May,June,July,August,September,October,November,December",
-    "weekdayInitials": "M,T,W,T,F,S,S"
+    "weekdayInitials": "M,T,W,T,F,S,S",
+    "accessRefused": "You do not have access to this information."
   },
   "errors": {
     "serverUnreachable": "Server unreachable — make sure the backend is running and your phone is on the same network as the Mac.",
@@ -76,7 +77,7 @@
     "welcome": "Welcome",
     "loginTitle": "Sign in",
     "email": "Email or username",
-    "emailPlaceholder": "you@example.com",
+    "emailPlaceholder": "you@example.com or first.last",
     "password": "Password",
     "passwordPlaceholder": "At least 6 characters",
     "signIn": "Sign in",
@@ -86,7 +87,7 @@
     "alreadyAccount": "Already have an account?",
     "footer": "shephr · The management platform for your ministry",
     "invalidCredentials": "Check your credentials.",
-    "checkEmailPassword": "Check your email address and password.",
+    "checkEmailPassword": "Enter your email or username, and your password.",
     "loginFailedTitle": "Sign-in failed",
     "social": {
       "continueWithGoogle": "Continue with Google",
@@ -120,17 +121,33 @@
           "generic": "Verification failed. Please try again."
         }
       }
+    },
+    "networkRequired": "The server could not be reached. Signing in needs a connection: try again in a moment.",
+    "pendingWrites": "Some entries are waiting on this phone. They will be sent the next time the account that made them signs in.",
+    "firstPassword": {
+      "title": "Choose your password",
+      "hint": "The password you were given is temporary. Replace it with one that only you know to enter the app.",
+      "placeholder": "At least 8 characters",
+      "submit": "Save and continue",
+      "errors": {
+        "INVALID_CREDENTIALS": "The temporary password is no longer accepted. If you have just changed it, sign in with the new one; otherwise ask your leader for another.",
+        "ACCOUNT_INACTIVE": "This account is disabled. Please contact your leader.",
+        "ACCOUNT_DELETED": "This account no longer exists.",
+        "PASSWORD_CHANGE_NOT_REQUIRED": "This password has already been set: cancel, then sign in as usual.",
+        "PASSWORD_TOO_SHORT": "At least 8 characters.",
+        "PASSWORD_UNCHANGED": "Choose a password different from the temporary one."
+      }
     }
   },
   "passwordReset": {
     "forgotTitle": "Forgot password",
-    "forgotHint": "Enter the email address you sign in with. We will send a 6-digit code to it so you can choose a new password.",
-    "emailLabel": "Email address",
+    "forgotHint": "Enter the email address or username you sign in with. We will email you a 6-digit code so you can choose a new password.",
+    "emailLabel": "Email address or username",
     "sendCode": "Get a code",
     "rememberPassword": "Remember it?",
     "resetTitle": "New password",
-    "sentNotice": "If an account exists for this address, a code has just been sent to it.",
-    "resentNotice": "If an account exists for this address, a new code has just been sent to it. Previous codes no longer work.",
+    "sentNotice": "If an account with an email address matches, a code has just been sent to it.",
+    "resentNotice": "If an account with an email address matches, a new code has just been sent to it. Previous codes no longer work.",
     "validity": "It is valid for {{minutes}} minutes. Remember to check your spam folder.",
     "changeEmail": "Change",
     "codeLabel": "Code received by email",
@@ -151,7 +168,8 @@
       "TOO_MANY_ATTEMPTS": "Too many attempts. Request a new code.",
       "TOO_MANY_REQUESTS": "Too many attempts. Try again in {{minutes}} min.",
       "generic": "Something went wrong, please try again."
-    }
+    },
+    "noEmail": "No email address? Ask your leader for a new password."
   },
   "signup": {
     "title1": "Create your account",
@@ -300,7 +318,8 @@
     "help": "Help",
     "contactHint": "A question, a blocker, or need a hand? Message us on WhatsApp — the fastest channel — or send us an email.",
     "contactWhatsappText": "Hello, I need help with Shephr.",
-    "contactMailSubject": "Shephr — support request"
+    "contactMailSubject": "Shephr — support request",
+    "delegateOnWeb": "Administration is done on www.shephr.org."
   },
   "leader": {
     "title": "My scope",
@@ -830,9 +849,9 @@
     "ledBy": "Led by {{name}}",
     "nowLeaderTitle": "You now lead this assembly",
     "nowLeaderBody": "You are now the leader of “{{name}}”. Your registration is complete.",
-    "replaceLeaderTitle": "Replace the leader?",
-    "replaceLeaderBody": "{{name}} currently leads this assembly. If you continue, you take their place: they will be notified, and the secretariat can undo it.",
-    "replaceLeaderConfirm": "Take leadership",
+    "replaceLeaderTitle": "Join as a leader?",
+    "replaceLeaderBody": "{{name}} already leads this assembly and keeps their place. You become a leader alongside them, and they will be notified.",
+    "replaceLeaderConfirm": "Join as a leader",
     "theCurrentLeader": "The current leader",
     "placeLabel": "Where is this assembly located?",
     "nowMemberTitle": "You have joined the assembly",
@@ -1415,7 +1434,67 @@
       "editTitle": "Edit person",
       "addShort": "Add"
     },
-    "invitedSuffix": "including {{count}} guest(s)"
+    "invitedSuffix": "including {{count}} guest(s)",
+    "appoint": {
+      "title": "Appoint a leader",
+      "hint": "Choose a member of your assembly. They will have the same access as you: members, reports and prayer topics. Only an administrator can remove them.",
+      "person": "Person",
+      "submit": "Appoint",
+      "confirm": "{{name}} will become a leader of {{unit}}. Continue?",
+      "none": "No member to appoint: they all lead this assembly already, or nobody is attached to it yet.",
+      "failed": "The request did not go through. Try again in a moment."
+    },
+    "info": {
+      "nthLeader": "Leader no. {{n}}",
+      "statusLabel": "Status",
+      "status": {
+        "ACTIVE": "Active",
+        "INACTIVE": "Stopped",
+        "FERMEE": "Closed"
+      },
+      "statusSince": {
+        "INACTIVE": "Stopped since {{date}}",
+        "FERMEE": "Closed since {{date}}"
+      },
+      "principal": "Main leader",
+      "withoutLeader": "No leader",
+      "coLeaders": "Co-leaders",
+      "coRoles": {
+        "FRACTION_DU_PAIN": "breaking of bread",
+        "MESSAGE": "message",
+        "ASPECTS_PRATIQUES": "practical matters"
+      },
+      "quartier": "Neighbourhood",
+      "team": "Team",
+      "centre": "Centre"
+    },
+    "stop": {
+      "cta": "Report that it stopped",
+      "title": "Report that it stopped",
+      "hint": "Has {{unit}} stopped meeting? The city administrator will be told and will decide. Nothing changes until then.",
+      "since": "Stopped since",
+      "sinceHint": "Choose the day the assembly stopped meeting.",
+      "reason": "Reason (optional)",
+      "reasons": {
+        "PLUS_DE_MEMBRES": "No members left",
+        "DIRIGEANT_PARTI": "Leader left",
+        "DEMENAGEMENT": "Moved away",
+        "FUSION": "Merged",
+        "AUTRE": "Other"
+      },
+      "comment": "Details",
+      "commentRequired": "Please describe the “Other” reason.",
+      "submit": "Report",
+      "sent": "Reported: the city administrator will decide.",
+      "errors": {
+        "STOP_REPORT_PENDING": "A stop has already been reported for this assembly: the administrator will deal with it.",
+        "ASSEMBLY_NOT_ACTIVE": "This assembly is already no longer active.",
+        "START_DATE_INVALID": "Choose a past date, today at the latest.",
+        "UNIT_STATUS_COMMENT_REQUIRED": "Please describe the “Other” reason.",
+        "UNAUTHORIZED_ACCESS": "You no longer lead this assembly.",
+        "generic": "The report did not go through. Try again in a moment."
+      }
+    }
   },
   "events": {
     "levels": {
@@ -2436,7 +2515,8 @@
       "rejectedHint": "The server refused these changes. They stay here so you can read them: they were not saved.",
       "reason": "Reason: {{reason}}",
       "dismiss": "Remove",
-      "dismissConfirm": "Remove this change from the list? It will never be sent."
+      "dismissConfirm": "Remove this change from the list? It will never be sent.",
+      "view": "View"
     },
     "storage": {
       "title": "Storage",
@@ -2480,8 +2560,8 @@
       }
     },
     "logout": {
-      "pendingWarning_one": "{{count}} change has not been sent yet. It will be sent the next time you sign in with this account; if another account signs in on this phone, it will be lost. Sign out?",
-      "pendingWarning_other": "{{count}} changes have not been sent yet. They will be sent the next time you sign in with this account; if another account signs in on this phone, they will be lost. Sign out?"
+      "pendingWarning_one": "{{count}} change has not been sent yet. It stays on this phone and will be sent the next time you sign in with this account. Sign out?",
+      "pendingWarning_other": "{{count}} changes have not been sent yet. They stay on this phone and will be sent the next time you sign in with this account. Sign out?"
     },
     "kinds": {
       "studyCopy": "My answers — {{lesson}} ({{date}})",
@@ -2500,10 +2580,17 @@
       "OFFLINE_WAITING_DEPENDENCY": "Waiting for another change to be sent.",
       "OFFLINE_DEPENDENCY_REJECTED": "Something it depends on was refused.",
       "RESOURCE_NOT_FOUND": "This item no longer exists on the server.",
-      "UNAUTHORIZED_ACCESS": "You are no longer allowed to make this change.",
+      "UNAUTHORIZED_ACCESS": "You are no longer allowed to make this change. Your entry is kept on this phone.",
       "INVALID_SCOPE": "The place it was attached to is no longer valid.",
       "INVALID_PERIOD": "The period is not valid.",
-      "MODULE_ACCESS_DENIED": "Access refused by the server (module or plan)."
+      "MODULE_ACCESS_DENIED": "Access refused by the server. Your entry is kept on this phone.",
+      "ASSEMBLY_CLOSED_ON_DATE": "This assembly was already stopped or closed on that date. Your entry is kept on this phone.",
+      "notLeaderAnymore": "You no longer lead this assembly. Your entry is kept on this phone."
+    },
+    "closedOn": {
+      "closed": "This assembly has been closed since {{date}}: an entry dated after that day is not accepted. It stays on this phone; correct the date if it is wrong.",
+      "inactive": "This assembly has been stopped since {{date}}: an entry dated after that day is not accepted. It stays on this phone; correct the date if it is wrong.",
+      "editDate": "Change the date"
     }
   }
 }

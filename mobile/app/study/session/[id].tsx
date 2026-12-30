@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { offersEnabled } from '@/services/offersSwitch';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
@@ -267,7 +268,7 @@ export default function StudySessionScreen() {
       lessonLeaderNotes: leader ? lesson.leaderNotes : null,
       memberActions: summary.status === 'TERMINEE' || leader ? lesson.memberActions : null,
       catchUpOpen,
-      canPilot: assembly?.canPilot,
+      canPilot: offersEnabled() ? assembly?.canPilot : undefined, // JP 29/12 : paquet gardé d'avant les offres coupées
     };
   }, [detail, summary, lesson, assembly, fromState, copyMode, hasCopy, found]);
 

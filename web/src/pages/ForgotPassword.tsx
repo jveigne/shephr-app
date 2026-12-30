@@ -39,7 +39,9 @@ export function ForgotPasswordPage() {
   const [error, setError] = useState<string | null>(null);
 
   const identifier = email.trim();
-  const valid = identifier.length > 0 && identifier.includes('@');
+  // JP 29/12 (contrat 29_12_2026/02 §4.1) : un identifiant `prenom.nom` est accepté aussi ; le code part à
+  // l'adresse e-mail du compte, s'il en a une.
+  const valid = identifier.length > 0;
 
   // Parcours réservé aux personnes non connectées : une session ouverte repart vers son accueil.
   useEffect(() => {
@@ -74,7 +76,9 @@ export function ForgotPasswordPage() {
       <form className="form" onSubmit={submit}>
         <Field label={t('forgotPassword.emailLabel')}>
           <Input
-            type="email"
+            type="text"
+            autoCapitalize="none"
+            spellCheck={false}
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
@@ -99,6 +103,8 @@ export function ForgotPasswordPage() {
 
         {error && <div className="err">{error}</div>}
       </form>
+
+      <p style={{ margin: '14px 0 0', fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-600)' }}>{t('forgotPassword.noEmail')}</p>
 
       <div style={{ marginTop: 16, textAlign: 'center', fontSize: 14, color: 'var(--ink-500)' }}>
         {t('forgotPassword.rememberPassword')}{' '}

@@ -8,7 +8,7 @@ import Button from '@/components/Button';
 import { colors, fonts, radii } from '@/theme';
 import { useDonationCategories } from '@/hooks/useDonationCategories';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { fmtAmount, fmtDateLong } from '@/utils/format';
+import { fmtAmount, fmtDateLong, parseLocalDate } from '@/utils/format';
 import type { DeclarationLineRequest } from '@/services/donationApi';
 
 /**
@@ -335,6 +335,7 @@ export function DatePickerModal({
   title,
   hint,
   allowFuture = false,
+  maxDate,
 }: {
   visible: boolean;
   value: Date;
@@ -345,6 +346,8 @@ export function DatePickerModal({
   hint?: string;
   /** Lot E6 (14/10) : jours futurs sélectionnables (programmation). Défaut : passé uniquement. */
   allowFuture?: boolean;
+  /** JP 29/12 : dernier jour choisissable, `AAAA-MM-JJ` inclus (arrêt de l'assemblée). */
+  maxDate?: string;
 }) {
   const { t } = useLanguage();
   const [cursor, setCursor] = useState(() => startOfMonth(value));
@@ -355,6 +358,8 @@ export function DatePickerModal({
   }, [visible, value]);
 
   const today = startOfDay(new Date());
+  const max = maxDate ? startOfDay(parseLocalDate(maxDate)) : null;
+  const beyond = (d: Date) => (!allowFuture && d.getTime() > today.getTime()) || (!!max && d.getTime() > max.getTime());
   const months = t('common.monthsLong').split(',');
   const weekdays = t('common.weekdayInitials').split(',');
 
@@ -368,7 +373,9 @@ export function DatePickerModal({
   ];
   while (cells.length % 7 !== 0) cells.push(null);
   const weeks = Array.from({ length: cells.length / 7 }, (_, w) => cells.slice(w * 7, w * 7 + 7));
-  const canGoNext = allowFuture || startOfMonth(today).getTime() > cursor.getTime();
+  const canGoNext =
+    (allowFuture || startOfMonth(today).getTime() > cursor.getTime()) &&
+    (!max || startOfMonth(max).getTime() > cursor.getTime());
   const selected = startOfDay(value);
 
   return (
@@ -415,7 +422,7 @@ export function DatePickerModal({
                 {week.map((day, i) => {
                   if (day === null) return <View key={`e${i}`} style={styles.dayCell} />;
                   const d = new Date(year, month, day);
-                  const future = !allowFuture && d.getTime() > today.getTime();
+                  const future = beyond(d);
                   const on = d.getTime() === selected.getTime();
                   return (
                     <Pressable
@@ -443,6 +450,7 @@ export function DatePickerModal({
               label={t('common.today')}
               variant="ghost"
               onPress={() => onChange(today)}
+              disabled={beyond(today)}
               style={{ flex: 1 }}
             />
             <Button label={t('common.cancel')} onPress={onClose} style={{ flex: 1 }} />

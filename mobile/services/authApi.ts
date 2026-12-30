@@ -1,4 +1,5 @@
 import { apiClient } from '@/services/apiClient';
+import { applyOffersFromResponse } from '@/services/offersSwitch';
 
 // Real role model exposed by the backend (ModuleRole + superAdmin).
 // Lot 3.5 : DIRIGEANT_LEADER renommé DIRIGEANT_SENIOR + nouveau DIRIGEANT_UNITE (aligné backend/web).
@@ -200,6 +201,23 @@ export interface MeResponse {
   cityNames: string[] | null;
   /** Noms des pays rattachés (DIRIGEANT_COORDINATEUR) ; vide sinon. */
   countryNames: string[] | null;
+  // JP 29/12 (contrat 29_12_2026/02) — ajouts, absents d'un serveur antérieur et d'un profil gardé avant la mise à jour.
+  /** Interrupteur « Offres actives » : lu par `services/offersSwitch`, jamais directement par un écran. */
+  offersEnabled?: boolean;
+  /** Titre pastoral : affichage seul, aucun droit. */
+  pastoralTitle?: 'COORDINATEUR' | 'CHEF_EQUIPE' | 'CHEF_POLE' | 'DIRIGEANT' | null;
+  /** Administration d'une ville ou d'une équipe : se fait sur le web, jamais dans l'app. */
+  delegations?: MeDelegation[] | null;
+}
+
+/** Mirrors com.excellence.back.donation.auth.dto (MeResponse.delegations). */
+export interface MeDelegation {
+  id: string;
+  kind: 'CITY' | 'TEAM';
+  cityId: string;
+  cityName: string | null;
+  teamId: string | null;
+  teamName: string | null;
 }
 
 /** A role strictly above MEMBRE in a module. */
@@ -424,6 +442,21 @@ export async function login(payload: LoginRequest): Promise<AuthResponse> {
   return data;
 }
 
+/**
+ * JP 29/12 (contrat 29_12_2026/02 §4.2) — remplace le mot de passe provisoire ; même réponse que la connexion. Aucun
+ * jeton n'est nécessaire, et le serveur ignore un ancien jeton joint à cette route.
+ */
+export async function changeFirstPassword(payload: FirstPasswordChangeRequest): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>('/api/auth/password/first-change', payload);
+  return data;
+}
+
+export interface FirstPasswordChangeRequest {
+  identifier: string;
+  currentPassword: string;
+  newPassword: string;
+}
+
 export async function register(payload: RegisterRequest): Promise<AuthResponse> {
   const { data } = await apiClient.post<AuthResponse>(
     '/api/church/auth/register',
@@ -441,6 +474,7 @@ export async function register(payload: RegisterRequest): Promise<AuthResponse> 
 
 export async function fetchMe(): Promise<MeResponse> {
   const { data } = await apiClient.get<MeResponse>('/api/church/auth/me');
+  applyOffersFromResponse(data);
   return data;
 }
 

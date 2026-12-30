@@ -44,6 +44,7 @@ import {
   touchMeetingDetail,
   writeMeetingEcho,
 } from '@/services/offline/assemblyCache';
+import { closedOn } from '@/utils/closedOnDate';
 import { offlineFailureReason } from '@/utils/offlineErrors';
 import { fmtIsoDay, formatChapters, type MeetingReportInput } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
@@ -164,6 +165,10 @@ export default function MeetingDetailScreen() {
   );
   const invitedCount = detail?.guests.filter((g) => g.kind === 'INVITE').length ?? 0;
 
+  const conflict = status?.kind === 'rejected' && status.failure.code === 'MEETING_CHANGED_SINCE';
+  // JP 29/12 (contrat 29_12_2026/02 §10.2) : réunion datée après l'arrêt de l'assemblée.
+  const closed = status?.kind === 'rejected' && !!closedOn(status.failure) && !lm?.deleted;
+
   const onDelete = async () => {
     if (!detail) return;
     const ok = await confirmDialog(
@@ -206,6 +211,11 @@ export default function MeetingDetailScreen() {
     router.back();
   };
 
+  const onEditDate = () => {
+    if (!lm) return;
+    router.push({ pathname: '/(tabs)/assembly/form', params: { id: `l-${lm.clientId}` } } as unknown as Href);
+  };
+
   const onResend = async () => {
     if (!lm) return;
     await resendLocal('meeting', lm.clientId);
@@ -214,6 +224,8 @@ export default function MeetingDetailScreen() {
   /** « Abandonner ma version » / « Reprendre la version du serveur » : l'objet local disparaît. */
   const onDiscard = async () => {
     if (!lm) return;
+    // JP 29/12 : hors conflit, le téléphone porte la seule trace de ce compte rendu — on confirme.
+    if (!conflict && !(await confirmDialog(t('offline.screen.rejectedTitle'), t('offline.screen.dismissConfirm'), t('common.delete'), true))) return;
     if (!(await discardLocal('meeting', lm.clientId))) {
       notify(t('common.appName'), t('offline.onlineOnlyHint'));
       return;
@@ -246,7 +258,6 @@ export default function MeetingDetailScreen() {
     );
   }
 
-  const conflict = status?.kind === 'rejected' && status.failure.code === 'MEETING_CHANGED_SINCE';
   const canWrite = !!detail?.canWrite && !(lm?.deleted && status?.kind !== 'rejected');
 
   return (
@@ -306,7 +317,7 @@ export default function MeetingDetailScreen() {
           <Text style={styles.rejectText}>
             {conflict
               ? t('offline.assembly.conflict')
-              : t('offline.assembly.notSent', { reason: offlineFailureReason(status.failure, t) })}
+              : t('offline.assembly.notSent', { reason: offlineFailureReason(status.failure, t, 'assembly.meeting') })}
           </Text>
           {lockedWrite && <CalebAssemblyLock compact />}
           <View style={styles.rejectActions}>
@@ -331,9 +342,14 @@ export default function MeetingDetailScreen() {
               </>
             ) : (
               <>
-                <Button label={t('offline.assembly.resend')} onPress={onResend} height={42} style={{ flex: 1 }} />
                 <Button
-                  label={t('offline.assembly.remove')}
+                  label={t(closed ? 'offline.closedOn.editDate' : 'offline.assembly.resend')}
+                  onPress={closed ? onEditDate : onResend}
+                  height={42}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  label={t(closed ? 'common.delete' : 'offline.assembly.remove')}
                   variant="ghost"
                   onPress={onDiscard}
                   height={42}

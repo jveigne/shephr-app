@@ -68,3 +68,12 @@ export async function resetPassword(payload: ResetPasswordPayload): Promise<Auth
   });
   return data;
 }
+
+/**
+ * Remplace un mot de passe PROVISOIRE et ouvre la session — JP 29/12, contrat 29_12_2026/02 §4.3.
+ * Route publique (le compte n'a pas encore de jeton) ; même réponse que la connexion.
+ */
+export async function firstPasswordChange(payload: { identifier: string; currentPassword: string; newPassword: string }) {
+  const { data } = await apiClient.post<AuthResponse>('/api/auth/password/first-change', payload);
+  return data;
+}

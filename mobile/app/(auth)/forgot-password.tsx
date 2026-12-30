@@ -49,7 +49,7 @@ export default function ForgotPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const identifier = email.trim();
-  const valid = identifier.length > 0 && identifier.includes('@');
+  const valid = identifier.length > 0; // JP 29/12 : adresse e-mail ou identifiant `prenom.nom`
 
   // Parcours réservé aux personnes non connectées : une session ouverte n'a rien à faire ici.
   // Seulement quand l'écran est AFFICHÉ : il reste monté sous l'écran 2, et la session que celui-ci
@@ -126,6 +126,8 @@ export default function ForgotPasswordScreen() {
                 onSubmitEditing={submit}
               />
               {error && <Text style={styles.errText}>{error}</Text>}
+              {/* JP 29/12 (§4.3) : un compte sans adresse e-mail ne reçoit aucun code. */}
+              <Text style={styles.noEmail}>{t('passwordReset.noEmail')}</Text>
             </View>
 
             <Button
@@ -197,6 +199,7 @@ const styles = StyleSheet.create({
     color: colors.clay,
     marginTop: 6,
   },
+  noEmail: { fontFamily: fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.ink2, marginTop: 10 },
   bottomRow: {
     flexDirection: 'row',
     justifyContent: 'center',

@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { isAttachedAccount } from '@/services/authApi';
 import { citiesFromParts, fetchCityParts, type CityEntry, type CityParts } from '@/utils/cityFollowUp';
+import { useOffersEnabled } from '@/services/offersSwitch';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { readOwned } from '@/services/offline/ownedStore';
 import { LEAD_AGE_MID, LEAD_HOME_CITIES, useLeadResource } from '@/services/offline/leadCache';
@@ -42,7 +43,10 @@ export function useCityFollowUp(): CityFollowUpState {
   );
 
   const res = useLeadResource<CityParts>(enabled ? LEAD_HOME_CITIES : null, fetcher, { maxAgeMs: LEAD_AGE_MID });
-  const cities = useMemo(() => (enabled ? citiesFromParts(res.data) : []), [enabled, res.data]);
+  // JP 29/12 : `offers` entre dans le calcul (`mergeCities` ouvre tout quand les offres sont coupées).
+  const offers = useOffersEnabled();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cities = useMemo(() => (enabled ? citiesFromParts(res.data) : []), [enabled, res.data, offers]);
   const { refresh } = res;
 
   // D-ESS-16 (JP 30/11, avenant 02 §8.1) : année offerte Néhémie activée → cadenas / pastille « Offre

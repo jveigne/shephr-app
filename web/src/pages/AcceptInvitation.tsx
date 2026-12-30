@@ -10,6 +10,7 @@ import { useToast } from '../components/Toast';
 import {
   acceptInvitation,
   hasMinistryAccess,
+  isOrgDelegate,
   previewInvitation,
   type InvitationPreview,
 } from '../services/authApi';
@@ -86,7 +87,7 @@ export function AcceptInvitationPage() {
         email: email.trim() || undefined,
       });
       const me = await establishSession(res.token);
-      if (!hasMinistryAccess(me)) {
+      if (!hasMinistryAccess(me) && !isOrgDelegate(me)) {
         setError(t('invitation.noAccess'));
         return;
       }

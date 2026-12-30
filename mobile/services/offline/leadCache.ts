@@ -10,6 +10,7 @@ import {
 import { cacheKey, removeFromCacheIndex, touchCacheIndex } from '@/services/offline/lotKit';
 import { getNetworkSnapshot, useNetworkStatus } from '@/services/offline/network';
 import { listOwnedResources, readOwned, removeOwned, subscribeOwned, writeOwned } from '@/services/offline/ownedStore';
+import { offersEnabled, useOffersEnabled } from '@/services/offersSwitch';
 import { offlineDateParams } from '@/services/offline/syncStatus';
 import { useOfflineResource, type OfflineResourceState } from '@/services/offline/useOfflineResource';
 
@@ -160,6 +161,7 @@ export async function markCalebLocked(ownerId: string): Promise<void> {
 
 /** Droits personnels reçus (200) : seul ce constat lève ou pose le verrou Caleb (contrat §5.4). */
 export async function applyPersonalEntitlements(ownerId: string, codes: readonly string[]): Promise<void> {
+  if (!offersEnabled()) return; // JP 29/12 : offres coupées, un code absent ne verrouille rien
   if (codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI)) {
     await mutateLocks(ownerId, (l) => (l.caleb === null ? l : { ...l, caleb: null }));
   } else {
@@ -199,6 +201,7 @@ export async function clearCityLock(ownerId: string, localityId: string, tab: Ci
 
 /** Lecture de `lead.locks` du compte connecté ; `null` tant que la relecture locale n'est pas faite. */
 export function useLeadLocks(): LeadLocks | null {
+  const offers = useOffersEnabled();
   const { me } = useAuth();
   const ownerId = me?.id ?? null;
   const [state, setState] = useState<{ ownerId: string | null; locks: LeadLocks } | null>(null);
@@ -218,6 +221,8 @@ export function useLeadLocks(): LeadLocks | null {
       unsubscribe();
     };
   }, [ownerId]);
+  // JP 29/12 (§10.4) : offres coupées, les verrous gardés sur le téléphone sont ignorés (pas effacés), même hors ligne.
+  if (!offers) return EMPTY_LOCKS;
   return state && state.ownerId === ownerId ? state.locks : null;
 }
 

@@ -26,6 +26,7 @@ import PushBridge from '@/components/push/PushBridge';
 import OfflineSync from '@/components/OfflineSync';
 import OfflineBanner from '@/components/OfflineBanner';
 import { loadContactSettings } from '@/services/contactApi';
+import { loadOffersSwitch } from '@/services/offersSwitch';
 import { configureGoogleSignIn } from '@/services/socialSignIn';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -51,6 +52,8 @@ export default function RootLayout() {
       } catch (e) {
         console.error('i18n init failed', e);
       }
+      // JP 29/12 (contrat 29_12_2026/02 §3.6) : avant le premier écran, pour qu'aucun verrou d'offre ne clignote.
+      await loadOffersSwitch();
       setAppReady(true);
     })();
   }, []);

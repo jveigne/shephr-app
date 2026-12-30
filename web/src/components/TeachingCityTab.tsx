@@ -45,6 +45,9 @@ export function TeachingCityTab({ localityId }: { localityId: string }) {
   let body;
   if (q.isLoading) {
     body = <p style={{ color: 'var(--ink-500)' }}>{t('common.loading')}</p>;
+  } else if ((q.error as { response?: { status?: number } } | null)?.response?.status === 404) {
+    // JP 29/12 (contrat 29_12_2026/02 §11.1 n°7) : route absente de ce serveur → pas de données.
+    body = <p style={{ color: 'var(--ink-500)' }}>{t('teaching.city.none')}</p>;
   } else if (q.isError || !q.data) {
     body = <p role="alert" style={{ color: 'var(--err)' }}>{errMsg(q.error, t('common.error'))}</p>;
   } else if (q.data.members.length === 0) {

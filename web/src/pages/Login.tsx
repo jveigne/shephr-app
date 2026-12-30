@@ -8,6 +8,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
 import { safeDocumentNext } from '../utils/documents';
 import { isBillingPath, routeAfterLogin, safeNext } from '../utils/authRouting';
+import { FirstPasswordChange } from './FirstPasswordChange';
 import { SocialSignInButtons } from '../components/SocialSignInButtons';
 import type { AuthResponse, MeResponse } from '../services/authApi';
 
@@ -24,6 +25,7 @@ export function LoginPage() {
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mustChange, setMustChange] = useState(false);
 
   // D-WEB-05 (JP 27/10) : routage extrait dans `utils/authRouting` (partagé avec /reset-password).
   // D-PAY-06 / RG-PAY-44 (JP 28/10) : même routage — `next` compris — après Google / Apple.
@@ -50,7 +52,8 @@ export function LoginPage() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!email.includes('@') || password.length < 6) {
+    // JP 29/12 (contrat 29_12_2026/02 §4.1) : identifiant `prenom.nom` ou adresse e-mail.
+    if (!email.trim() || password.length < 6) {
       setError(t('login.validationError'));
       return;
     }
@@ -59,6 +62,11 @@ export function LoginPage() {
       const me = await login({ identifier: email.trim(), password });
       afterSession(me);
     } catch (err: unknown) {
+      // Mot de passe provisoire (§4.3) : aucune session, on passe au choix du mot de passe.
+      if ((err as { response?: { data?: { error?: string } } })?.response?.data?.error === 'PASSWORD_CHANGE_REQUIRED') {
+        setMustChange(true);
+        return;
+      }
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
         t('login.invalidCredentials');
@@ -132,19 +140,39 @@ export function LoginPage() {
         <div style={{ position: 'absolute', top: 24, right: 24 }}>
           <LangSwitch />
         </div>
-        <div className="login-card">
+        {mustChange && (
+          <div className="login-card">
+            <FirstPasswordChange
+              identifier={email.trim()}
+              currentPassword={password}
+              onSession={async (res) => {
+                setPassword('');
+                const me = await establishSession(res.token);
+                setMustChange(false);
+                afterSession(me);
+              }}
+              onCancel={() => {
+                setMustChange(false);
+                setPassword('');
+              }}
+            />
+          </div>
+        )}
+        <div className="login-card" hidden={mustChange} style={mustChange ? { display: 'none' } : undefined}>
           <h1>{t('login.welcome')}</h1>
           <div className="sub">{t('login.subtitle')}</div>
 
           <form className="form" onSubmit={submit}>
             <Field label={t('login.emailLabel')}>
               <Input
-                type="email"
+                type="text"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                icon={<Icon name="mail" size={15} />}
+                icon={<Icon name="user" size={15} />}
                 placeholder={t('login.emailPlaceholder')}
-                autoComplete="email"
+                autoComplete="username"
                 required
               />
             </Field>

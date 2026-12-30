@@ -40,6 +40,7 @@ import {
 } from '@/services/entitlementsApi';
 import { useEntitlementsChanged } from '@/hooks/useEntitlementsChanged';
 import { useOfflineResource } from '@/services/offline/useOfflineResource';
+import { useOffersEnabled } from '@/services/offersSwitch';
 import { useNetworkStatus } from '@/services/offline/network';
 import { useOutbox } from '@/services/offline/outbox';
 import { GOALS_ACTIVE_MAX_AGE_MS, GOALS_ACTIVE_RESOURCE } from '@/services/offline/goalsLocal';
@@ -190,12 +191,15 @@ export default function HierarchieScreen() {
     ({ timeout }) => getPersonalEntitlements({ timeout }),
     { maxAgeMs: LEAD_AGE_SHORT, onFetched: (owner, p) => applyPersonalEntitlements(owner, p.codes) },
   );
+  const offers = useOffersEnabled();
   const locks = useLeadLocks();
   const data = treeRes.data;
   const overview = overviewRes.data;
   // D-HL-38 (JP 08/12) : un verrou mémorisé l'emporte ; sans droit connu, ni cadenas ni ouverture (la page 3 tranche).
   // Panne : on garde l'état connu ; la page 3 reste juge (un 403 y affiche le verrou).
-  const access: HierarchyStatsAccess = locks?.caleb
+  const access: HierarchyStatsAccess = !offers // JP 29/12
+    ? 'open'
+    : locks?.caleb
     ? 'locked'
     : personalRes.data
       ? personalRes.data.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI) ? 'open' : 'locked'

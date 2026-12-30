@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/services/apiClient';
+import { applyOffersFromResponse } from '@/services/offersSwitch';
 import { DEFAULT_CONTACT_EMAIL, DEFAULT_CONTACT_WHATSAPP_NUMBER } from '@/constants/contact';
 
 /**
@@ -34,6 +35,7 @@ export const getContactSettings = (): ContactSettings => current;
 export async function loadContactSettings(): Promise<ContactSettings> {
   try {
     const { data } = await apiClient.get<ContactSettings>('/api/app/contact');
+    applyOffersFromResponse(data); // JP 29/12 : même réponse, aussi avant la connexion
     if (data?.email && data?.whatsappUrl) {
       current = data;
       listeners.forEach((l) => l(current));

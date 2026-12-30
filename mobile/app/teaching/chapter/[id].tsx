@@ -477,7 +477,7 @@ function ProgressSyncState({ entry }: { entry: LocalTeachingProgress | null }) {
   return (
     <View style={styles.syncRejected}>
       <Text style={styles.syncRejectedText}>
-        {t('offline.teaching.notSent', { reason: offlineFailureReason(entry.rejected, t) })}
+        {t('offline.teaching.notSent', { reason: offlineFailureReason(entry.rejected, t, 'teaching.progress') })}
       </Text>
       <View style={styles.syncActions}>
         <Pressable onPress={() => void resendTeachingProgress(entry.clientId)} accessibilityRole="button" hitSlop={8}>

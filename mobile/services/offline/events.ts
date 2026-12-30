@@ -449,15 +449,13 @@ async function migrateLegacyCatalog(ownerId: string): Promise<void> {
  * §5.2 — l'ancienne file des déclarations (lot E6) passe dans la file générique, SANS RIEN PERDRE : chaque élément en
  * attente devient une création locale (même `clientId`, corps tel quel), chaque refus une création locale refusée et
  * une entrée de « Non synchronisé ». L'ancienne clé n'est supprimée qu'après écriture réussie du magasin (E3). Une
- * file d'un AUTRE compte est purgée sans rien importer (E2, D-HL-12). Rejouable sans dommage.
+ * file d'un AUTRE compte n'est ni importée ni supprimée (JP 29/12, contrat 29_12_2026/02 §10.3 — avant : purgée, E2).
+ * Rejouable sans dommage.
  */
 async function migrateLegacyQueue(ownerId: string): Promise<void> {
   const legacy = await readLegacyEventQueue();
   if (!legacy) return;
-  if (legacy.ownerId !== ownerId) {
-    await removeLegacyEventQueue();
-    return;
-  }
+  if (legacy.ownerId !== ownerId) return; // JP 29/12 (§10.3) : gardée pour son auteur, jamais importée ici
   const fromLegacy = (
     q: (typeof legacy.pending)[number],
     rejected: SendFailure | null,

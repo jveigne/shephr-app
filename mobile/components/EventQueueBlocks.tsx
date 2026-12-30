@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import Card from '@/components/Card';
+import { DatePickerModal } from '@/components/DeclarationForm';
 import Label from '@/components/Label';
 import { EventFigures, EventPill, EventPreacherLine, eventMetaLine, eventRowStyles } from '@/components/EventRow';
 import { colors, fonts } from '@/theme';
@@ -19,7 +20,9 @@ import {
 } from '@/services/offline/eventsLocal';
 import { offlineFailureReason, offlineWaitingReason } from '@/utils/offlineErrors';
 import { EVENT_ERROR_CODES } from '@/services/eventsApi';
-import { notify } from '@/utils/dialogs';
+import { closedOn } from '@/utils/closedOnDate';
+import { confirmDialog, notify } from '@/utils/dialogs';
+import { parseLocalDate, toLocalDate } from '@/utils/format';
 import { fmtIsoDay } from '@/utils/meetingReport';
 
 /**
@@ -29,7 +32,7 @@ import { fmtIsoDay } from '@/utils/meetingReport';
  */
 export function eventFailureReason(f: SendFailure, t: (key: string, o?: Record<string, unknown>) => string): string {
   if (f.code && EVENT_ERROR_CODES.includes(f.code)) return t(`events.errors.${f.code}`);
-  return offlineFailureReason(f, t);
+  return offlineFailureReason(f, t, 'events.create');
 }
 
 /**
@@ -66,6 +69,9 @@ export default function EventQueueBlocks({
   const pending = creates.filter((c) => !c.rejected && !savedClientIds.has(c.clientId));
 
   const onRemove = async (clientId: string) => {
+    // JP 29/12 : une saisie refusée est la seule trace de ce qui a été fait — jamais retirée d'un seul appui.
+    const refused = !!(local.creates[clientId] ?? local.ops[clientId])?.rejected;
+    if (refused && !(await confirmDialog(t('offline.screen.rejectedTitle'), t('offline.screen.dismissConfirm'), t('common.delete'), true))) return;
     const r = await removeEventLocal(clientId);
     if (r === 'notYetSent') notify(t('common.appName'), t('offline.events.notYetSent'));
   };
@@ -122,6 +128,9 @@ function CreateRow({
   const { t } = useLanguage();
   const r = item.request;
   const rejected = item.rejected;
+  // JP 29/12 (contrat 29_12_2026/02 §10.2) : assemblée arrêtée à cette date → la date se corrige ici.
+  const closed = !!closedOn(rejected);
+  const [dateOpen, setDateOpen] = useState(false);
   // Jamais tenté : « Retirer » possible (E11). Déjà tenté : la file dit pourquoi il attend encore.
   const neverTried = !!queued && queued.attempts === 0 && queued.lastFailure === null && queued.sentChangedAt === null;
   const waiting = queued?.lastFailure && queued.lastFailure.status !== null ? offlineWaitingReason(queued.lastFailure, t) : null;
@@ -146,13 +155,27 @@ function CreateRow({
         <>
           <Text style={styles.rejectReason}>{t('offline.events.notSent', { reason: eventFailureReason(rejected, t) })}</Text>
           <View style={styles.actions}>
-            <Pressable onPress={() => void resendEventLocal(item.clientId)} hitSlop={8}>
-              <Text style={styles.link}>{t('offline.events.resend')}</Text>
+            <Pressable onPress={() => (closed ? setDateOpen(true) : void resendEventLocal(item.clientId))} hitSlop={8}>
+              <Text style={styles.link}>{t(closed ? 'offline.closedOn.editDate' : 'offline.events.resend')}</Text>
             </Pressable>
             <Pressable onPress={onRemove} hitSlop={8}>
-              <Text style={[styles.link, { color: colors.clay }]}>{t('offline.events.remove')}</Text>
+              <Text style={[styles.link, { color: colors.clay }]}>{t(closed ? 'common.delete' : 'offline.events.remove')}</Text>
             </Pressable>
           </View>
+          {closed && (
+            <DatePickerModal
+              visible={dateOpen}
+              value={parseLocalDate(r.eventDate)}
+              maxDate={typeof rejected.details?.effectiveDate === 'string' ? rejected.details.effectiveDate : undefined}
+              onClose={() => setDateOpen(false)}
+              onChange={(d) => {
+                setDateOpen(false);
+                void resendEventLocal(item.clientId, toLocalDate(d));
+              }}
+              title={t('offline.closedOn.editDate')}
+              hint={eventFailureReason(rejected, t)}
+            />
+          )}
         </>
       ) : (
         <>

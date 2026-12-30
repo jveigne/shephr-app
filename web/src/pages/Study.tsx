@@ -67,6 +67,7 @@ import {
 import { toLocalDate } from '../utils/format';
 import { formatMeetingDate } from '../utils/meetingReport';
 import { EmptyState, ProgressBar, errCode, errMsg } from './Assembly';
+import { useOffersEnabled } from '../utils/offers';
 
 // ---------------------------------------------------------------------------------------------
 //  « Le Message de Bertoua » — Étude de l'assemblée, page à part (avenant ETU9 du 23/10).
@@ -182,7 +183,8 @@ export function StudyPage() {
     retry: false,
   });
   const lockedCity = (citiesQ.data ?? []).find((c) => !c.entitled) ?? null;
-  const cityLock = lockedCity
+  const offers = useOffersEnabled();
+  const cityLock = offers && lockedCity
     ? { moduleCode: ENTITLEMENT_ETUDE_SUIVI, nodeId: lockedCity.localityId, canSubscribe: lockedCity.canSubscribe }
     : null;
 
@@ -1693,13 +1695,14 @@ function StudyLeaderPicker({
   onChange: (unitId: string) => void;
 }) {
   const { t } = useTranslation();
+  const offers = useOffersEnabled();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-600)' }}>{t('assembly.study.home.pickAssembly')}</span>
       <div role="radiogroup" aria-label={t('assembly.study.home.pickAssembly')} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {assemblies.map((a) => {
           const selected = a.unitId === value;
-          const locked = a.pilotLock === 'HIERARCHIE_SUIVI';
+          const locked = offers && a.pilotLock === 'HIERARCHIE_SUIVI';
           const sub = locked
             ? t('assembly.study.home.lockedAssembly')
             : a.free
@@ -1790,7 +1793,8 @@ function StudyAssemblyHome({ assembly, showName }: { assembly: StudyAssembly; sh
   const leader = assembly.leader;
   // D-BER-02 / RG-BER-22 (JP 29/10) : droit de pilotage décidé par le serveur (`/study/me`), jamais
   // reconstruit ici. Sans lui, un seul verrou Caleb remplace toutes les actions *Commencer*.
-  const pilotLocked = leader && (!studyCanPilot(assembly) || !!pilotDenied);
+  const offers = useOffersEnabled();
+  const pilotLocked = offers && leader && (!studyCanPilot(assembly) || !!pilotDenied);
   const lockCanSubscribe = pilotDenied?.canSubscribe ?? assembly.canSubscribe ?? false;
 
   // D-ETU-07 : le catalogue `?unitId=` (verrou D-ETU-19, leçons faites, notes du dirigeant, D-ETU-49)

@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { noteOffers } from '../utils/offers';
 
 // --- Legacy admin-users role model (still used by adminApi/Users page; aligned later in Lot 1.2/4.3)
 export type UserRole = 'MEMBER' | 'LEADER' | 'ADMIN';
@@ -27,6 +28,19 @@ export interface AuthResponse {
 }
 
 export type Language = 'FR' | 'EN';
+
+/** Mirrors com.excellence.back.auth.PastoralTitle — titre d'usage, affichage et filtre seulement (JP 29/12). */
+export type PastoralTitle = 'COORDINATEUR' | 'CHEF_EQUIPE' | 'CHEF_POLE' | 'DIRIGEANT';
+
+/** Délégation active de l'appelant (JP 29/12, contrat 29_12_2026/02 §4.4) : administration d'une ville ou d'une équipe. */
+export interface MeDelegation {
+  id: string;
+  kind: 'CITY' | 'TEAM';
+  cityId: string;
+  cityName: string;
+  teamId: string | null;
+  teamName: string | null;
+}
 
 // Mirrors com.excellence.back.donation.auth.dto.MeResponse
 export interface MeResponse {
@@ -85,6 +99,18 @@ export interface MeResponse {
   cityNames: string[] | null;
   /** Noms des pays rattachés (DIRIGEANT_COORDINATEUR) ; vide sinon. */
   countryNames: string[] | null;
+  // JP 29/12 (contrat 29_12_2026/02 §4.4) — absents d'un serveur antérieur :
+  offersEnabled?: boolean;
+  pastoralTitle?: PastoralTitle | null;
+  delegations?: MeDelegation[] | null;
+}
+
+/**
+ * Administrateur d'une ville ou d'une équipe (JP 29/12, contrat §11.1 n°2). Indépendant du rôle : un
+ * MEMBRE peut l'être. Ce n'est PAS un rôle de dirigeant — il n'ouvre que l'écran Organisation.
+ */
+export function isOrgDelegate(me: MeResponse | null): boolean {
+  return (me?.delegations?.length ?? 0) > 0;
 }
 
 /** A role strictly above MEMBRE in a module. */
@@ -458,6 +484,7 @@ export async function register(payload: RegisterRequest) {
 
 export async function fetchMe() {
   const { data } = await apiClient.get<MeResponse>('/api/church/auth/me');
+  noteOffers(data);
   return data;
 }
 

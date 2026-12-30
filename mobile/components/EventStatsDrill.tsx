@@ -6,6 +6,7 @@ import Label from '@/components/Label';
 import HandDivider from '@/components/HandDivider';
 import ErrorBanner from '@/components/ErrorBanner';
 import StudyCityLock from '@/components/StudyCityLock';
+import { useOffersEnabled } from '@/services/offersSwitch';
 import { colors, fonts } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
@@ -279,6 +280,7 @@ function StatsBody({
 }) {
   const { t, language } = useLanguage();
   const english = isEnglishLang(language);
+  const offers = useOffersEnabled(); // JP 29/12
   // D-OFF-12 : `children` null quand la ventilation sous la ville est verrouillée.
   const children = stats.children ?? [];
   const childLevel = children[0]?.level;
@@ -308,7 +310,7 @@ function StatsBody({
 
       {/* Sous-niveaux : une carte par enfant, touchée = descente */}
       {/* D-OFF-12 (JP 27/10) : ventilation par assemblée d'une ville sans l'offre Néhémie. */}
-      {!!stats.childrenLocked && children.length === 0 && (
+      {offers && !!stats.childrenLocked && children.length === 0 && (
         <>
           <View style={styles.sectionRow}>
             <Text style={styles.sectionTitle}>{t('events.stats.byLevel.UNIT')}</Text>

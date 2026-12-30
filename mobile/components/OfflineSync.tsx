@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { useAuth } from '@/contexts/AuthContext';
+import { loadContactSettings } from '@/services/contactApi';
+import { emitEntitlementsChanged } from '@/services/entitlementsEvents';
+import { onOffersOpened } from '@/services/offersSwitch';
 import { getNetworkSnapshot, subscribeNetwork } from '@/services/offline/network';
 import { runSync } from '@/services/offline/orchestrator';
 // D-HL (JP 07/12, lot OFF-1) — enregistrements par effet de bord, AVANT toute prise de possession d'un compte :
@@ -22,6 +25,9 @@ import '@/services/offline/documents';
 // D-HL-37 (JP 08/12) — OFF-6 : lectures de pilotage (tâche lead.pack).
 import '@/services/offline/lead';
 import { selfCheckStudyScoring } from '@/utils/studyScoring';
+
+/** Relecture de l'interrupteur des offres au retour au premier plan : au plus toutes les 5 minutes. */
+const SWITCH_REREAD_MS = 5 * 60_000;
 
 // D-HL-03 (JP 07/12) — en développement, le portage de la notation rejoue les cas S1..S17 (§9.4) une fois au démarrage.
 if (__DEV__) {
@@ -47,6 +53,38 @@ export default function OfflineSync() {
   const { ready, token, me } = useAuth();
   const userId = me?.id ?? null;
   const active = ready && !!token && !!userId;
+
+  // JP 29/12 (contrat 29_12_2026/02 §3.6 / §10.4) : interrupteur « Offres actives » relu au premier plan et au retour du
+  // réseau (`/api/app/contact`, public et léger) ; coupé, les paquets sont rechargés et les écrans ouverts se relisent.
+  useEffect(() => {
+    let last = Date.now(); // lu une première fois par `app/_layout.tsx`
+    const reread = () => {
+      if (!getNetworkSnapshot().netOnline || Date.now() - last < SWITCH_REREAD_MS) return;
+      last = Date.now();
+      void loadContactSettings();
+    };
+    const appState = AppState.addEventListener('change', (next) => {
+      if (next === 'active') reread();
+    });
+    let wasNetOnline = getNetworkSnapshot().netOnline;
+    const unsubscribeNet = subscribeNetwork(() => {
+      const netOnline = getNetworkSnapshot().netOnline;
+      if (netOnline && !wasNetOnline) {
+        last = 0;
+        reread();
+      }
+      wasNetOnline = netOnline;
+    });
+    const unsubscribeOffers = onOffersOpened(() => {
+      emitEntitlementsChanged();
+      void runSync('manual');
+    });
+    return () => {
+      appState.remove();
+      unsubscribeNet();
+      unsubscribeOffers();
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) return;

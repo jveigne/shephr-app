@@ -15,7 +15,7 @@ import {
 
 /**
  * D-HL-25 (JP 07/12, lot OFF-5, contrat 07_12_2026/04 §8.1) — Member Care hors ligne : MAGASIN LOCAL `care.local`
- * (ressource d'écriture de l'`ownedStore`, gardée à la déconnexion, purgée si un autre compte prend le téléphone).
+ * (ressource d'écriture de l'`ownedStore`, gardée à la déconnexion et si un autre compte prend le téléphone).
  *
  * <p>Note et statut d'une fiche sont deux objets distincts PAR MEMBRE ; le dernier écrivain gagne : un nouvel
  * enregistrement réécrit l'objet (même `clientId` tant qu'il existe), si bien que trois changements de statut hors ligne

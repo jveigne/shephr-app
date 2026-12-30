@@ -13,7 +13,7 @@ import { canManageStructure, deleteMyAccount, roleLabel } from '@/services/authA
 import { useLanguage } from '@/contexts/LanguageContext';
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { contactMailto, contactWhatsapp, useContactSettings } from '@/services/contactApi';
-import { pendingWritesCount } from '@/services/offline/session';
+import { pendingWritesCount, purgeOfflineAccount } from '@/services/offline/session';
 
 export default function ProfileScreen() {
   const { me, isLeader, logout } = useAuth();
@@ -39,7 +39,7 @@ export default function ProfileScreen() {
 
   const confirmLogout = async () => {
     // D-HL-12 (JP 07/12) : des écritures encore sur le téléphone ? Le message le dit, chiffré : elles partiront à la
-    // prochaine connexion de CE compte, et seront perdues si un autre compte se connecte. Les boutons ne changent pas.
+    // prochaine connexion de CE compte sur ce téléphone, même si un autre s'y connecte entre-temps (JP 29/12, §10.3).
     const pending = me?.id ? await pendingWritesCount(me.id) : 0;
     const message =
       pending > 0 ? t('offline.logout.pendingWarning', { count: pending }) : t('profile.logoutConfirm');
@@ -67,8 +67,11 @@ export default function ProfileScreen() {
     );
     if (!ok) return;
     try {
+      const deletedId = me?.id ?? null;
       await deleteMyAccount();
       await logout();
+      // JP 29/12 (§10.3) : le compte n'existe plus, ses saisies ne partiraient jamais — purge complète, la sienne seule.
+      if (deletedId) await purgeOfflineAccount(deletedId);
       router.replace('/(auth)/login');
     } catch (e: any) {
       // 422 USER_LEADS_ORPHAN_NODES : message FR explicite (structures à transférer) — tel quel.
@@ -160,6 +163,9 @@ export default function ProfileScreen() {
           last
         />
       </Card>
+
+      {/* JP 29/12 (contrat 29_12_2026/02 §11.3) : administrateur de ville ou d'équipe — rien à administrer dans l'app. */}
+      {(me?.delegations?.length ?? 0) > 0 && <Text style={styles.delegate}>{t('profile.delegateOnWeb')}</Text>}
 
 {/*      {canManageStructure(me) && (
         <>
@@ -387,6 +393,7 @@ const styles = StyleSheet.create({
   },
   // Même traitement visuel que la carte « Supprimer mon compte » (carte bordée, texte gras) ;
   // la couleur terre-cuite (clay) reste réservée à l'action destructrice.
+  delegate: { fontFamily: fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.ink2, marginTop: 10, paddingHorizontal: 4 },
   logoutCard: {
     marginTop: 18,
     paddingVertical: 0,

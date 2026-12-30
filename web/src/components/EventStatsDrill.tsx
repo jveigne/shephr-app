@@ -28,6 +28,7 @@ import {
   levelKey,
   typeLabel,
 } from '../utils/events';
+import { useOffersEnabled } from '../utils/offers';
 
 // ---------------------------------------------------------------------------------------------
 //  Statistiques d'évangélisation avec descente Nation → Région → Ville → Assemblée (§6.2 du plan,
@@ -223,7 +224,7 @@ function StatsBody({ stats, lock, onOpen }: { stats: EventStats; lock: 'full' | 
   const here = statsScopeName(stats.scope, t);
   const children = stats.children ?? [];
   // D-OFF-12 : descente sous une ville retenue par le serveur (pas d'`EVENEMENTS_SUIVI`).
-  const childrenLocked = stats.childrenLocked === true;
+  const childrenLocked = useOffersEnabled() && stats.childrenLocked === true;
   return (
     <>
       <StatsKpis stats={stats} />

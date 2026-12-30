@@ -4,6 +4,7 @@ import { Button } from './ui';
 import { Icon } from './Icon';
 import { useToast } from './Toast';
 import { activateCalebTrial, activateNehemieTrial, type TrialActivation } from '../services/billingApi';
+import { useOffersEnabled } from '../utils/offers';
 import { billingErrMsg, fmtLocalDay } from '../pages/Billing';
 
 // ---------------------------------------------------------------------------------------------
@@ -48,6 +49,7 @@ export function PlanTrialButton({
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const { push } = useToast();
+  const offers = useOffersEnabled();
   const nehemie = kind === 'nehemie';
 
   const trialM = useMutation<TrialActivation, unknown, void>({
@@ -86,7 +88,7 @@ export function PlanTrialButton({
     return billingErrMsg(err, t);
   }
 
-  if (!available || (nehemie && !localityId)) return null;
+  if (!offers || !available || (nehemie && !localityId)) return null;
   const sm = size === 'sm';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, ...(sm ? { alignSelf: 'center' } : {}) }}>

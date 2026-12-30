@@ -17,6 +17,7 @@ import { getActiveGoal, getMyPerimeterAggregate } from '../services/goalsApi';
 import { goalName } from '../utils/goalName';
 import { fmtAmount } from '../utils/format';
 import { FEATURES } from '../config/features';
+import { useOffersEnabled } from '../utils/offers';
 
 // Hiérarchie des dirigeants (21/07) — arbre du leadership renvoyé par le backend, déjà scopé
 // par rôle (SUBTREE dirigeant / CHAIN membre / MINISTRY leader-secrétariat-superadmin).
@@ -150,6 +151,7 @@ export function HierarchyPage() {
   const { t } = useTranslation();
   const { me } = useAuth();
   const location = useLocation();
+  const offers = useOffersEnabled();
 
   const hierarchyQ = useQuery({
     queryKey: ['leaders', 'hierarchy'],
@@ -189,7 +191,7 @@ export function HierarchyPage() {
   const pending = overview?.pendingIncomingCount ?? 0;
   // La page 3 n'a pas de sens pour la vue d'un membre (mode CHAIN).
   const showLifeCard = !!data && data.mode !== 'CHAIN';
-  const lifeLocked = !!personalQ.data && !personalQ.data.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI);
+  const lifeLocked = offers && !!personalQ.data && !personalQ.data.codes.includes(ENTITLEMENT_HIERARCHIE_SUIVI);
 
   const intro =
     data?.mode === 'CHAIN'

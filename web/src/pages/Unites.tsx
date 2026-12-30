@@ -12,7 +12,6 @@ import {
   Pagination,
   Picker,
   Select,
-  StatusBadge,
   Table,
   Toggle,
   TopBar,
@@ -39,6 +38,11 @@ import {
 } from '../services/adminApi';
 import { contactMailto, contactWhatsapp, useContactSettings } from '../services/contactApi';
 import { ConfirmDelete } from './Zones';
+import { getAssembly, type AssemblyStatus } from '../services/organisationApi';
+import { AssemblyStatusBadge } from '../components/organisation/shared';
+
+/** JP 29/12 (contrat 29_12_2026/02 §8) : un serveur antérieur n'envoie que `active`. */
+const statusOf = (u: UnitResponse): AssemblyStatus => u.status ?? (u.active ? 'ACTIVE' : 'INACTIVE');
 
 const errMsg = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -69,6 +73,7 @@ export function UnitesPage() {
   const [tab, setTab] = useState<'units' | 'history'>('units');
   const activeTab = canSeeHistory ? tab : 'units';
   const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<AssemblyStatus | ''>('');
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<UnitResponse | null>(null);
   const [toDelete, setToDelete] = useState<UnitResponse | null>(null);
@@ -110,11 +115,11 @@ export function UnitesPage() {
   });
 
   const rows = useMemo(() => {
-    const all = unitsQ.data ?? [];
+    const all = (unitsQ.data ?? []).filter((u) => !status || statusOf(u) === status);
     if (!search) return all;
     const q = search.toLowerCase();
     return all.filter((u) => `${u.name} ${u.localityName} ${u.joinCode}`.toLowerCase().includes(q));
-  }, [unitsQ.data, search]);
+  }, [unitsQ.data, search, status]);
 
   const localities = localitiesQ.data ?? [];
   // RG-BQ-12 (JP 16/08) : la création d'une assemblée n'a PLUS aucune contrainte de rôle ni de
@@ -132,7 +137,7 @@ export function UnitesPage() {
       label: t('units.colCode'),
       render: (u) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-600)' }}>{u.joinCode}</span>,
     },
-    { label: t('common.status'), render: (u) => <StatusBadge active={u.active} /> },
+    { label: t('common.status'), render: (u) => <AssemblyStatusBadge status={statusOf(u)} /> },
     ...(canAdminister
       ? [{
           label: '',
@@ -140,7 +145,10 @@ export function UnitesPage() {
           render: (u: UnitResponse) => (
             <div className="row-actions">
               <IconButton icon={<Icon name="edit" size={15} />} title={t('common.edit')} onClick={() => setEditing(u)} />
-              <IconButton icon={<Icon name="trash" size={15} />} danger title={t('common.delete')} onClick={() => setToDelete(u)} />
+              {/* JP 29/12 : supprimer est réservé au superAdmin ; les autres ferment l'assemblée. */}
+              {me?.superAdmin && (
+                <IconButton icon={<Icon name="trash" size={15} />} danger title={t('common.delete')} onClick={() => setToDelete(u)} />
+              )}
             </div>
           ),
         } as Column<UnitResponse>]
@@ -194,6 +202,12 @@ export function UnitesPage() {
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </Field>
+              <Field label={t('common.status')}>
+                <Select value={status} onChange={(e) => setStatus(e.target.value as AssemblyStatus | '')}>
+                  <option value="">{t('common.allFem')}</option>
+                  {(['ACTIVE', 'INACTIVE', 'FERMEE'] as const).map((s) => <option key={s} value={s}>{t(`org.status.${s}`)}</option>)}
+                </Select>
+              </Field>
             </div>
 
             <div style={{ color: 'var(--ink-500)', fontSize: 13, marginBottom: 10 }}>
@@ -243,7 +257,9 @@ export function UnitesPage() {
         unit={editing ?? undefined}
         submitting={updateM.isPending}
         onSubmit={(v) => editing && updateM.mutate({
-          id: editing.id, name: v.name, localityId: v.localityId, active: v.active, language: v.language,
+          id: editing.id, name: v.name, localityId: v.localityId, language: v.language,
+          // Le statut a son propre droit (contrat §8) : envoyé seulement s'il change.
+          ...(v.active !== editing.active ? { active: v.active } : {}),
         })}
       />
       <ConfirmDelete
@@ -414,6 +430,14 @@ function UnitFormModal({
   // `contactWhatsapp` lisent une valeur SYNCHRONE alimentée par ce hook.
   useContactSettings();
   const isEdit = unit != null;
+  // JP 29/12 (contrat §8) : l'interrupteur n'apparaît qu'à qui peut changer le statut, d'après le serveur.
+  const rightsQ = useQuery({
+    queryKey: ['org', 'assembly', unit?.id],
+    queryFn: () => getAssembly(unit!.id),
+    enabled: open && isEdit,
+    retry: false,
+  });
+  const canToggle = isEdit && (rightsQ.data?.actions.changeStatus || rightsQ.data?.actions.reopen);
   const [localityId, setLocalityId] = useState('');
   // Cascade Pays → Région → Ville (JP 16/08, parité mobile) : la liste à plat des villes du
   // ministère est trop longue et ambiguë (homonymes d'une nation à l'autre). Seule la VILLE
@@ -604,7 +628,7 @@ function UnitFormModal({
             </div>
           </Field>
         )}
-        {isEdit && (
+        {canToggle && (
           <Field label={t('common.status')}>
             <Toggle checked={active} onChange={setActive} label={active ? t('common.activeFem') : t('common.inactiveFem')} />
           </Field>

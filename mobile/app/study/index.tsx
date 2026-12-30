@@ -83,6 +83,7 @@ import { offlineFailureReason } from '@/utils/offlineErrors';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { goBack } from '@/utils/navigation';
+import { offersEnabled } from '@/services/offersSwitch';
 import { cityOpen, type CityEntry as CityFollowUpCity } from '@/utils/cityFollowUp';
 import { useCityFollowUp } from '@/hooks/useCityFollowUp';
 
@@ -629,7 +630,7 @@ function localSyncLabel(
   t: (k: string, o?: any) => string,
 ): string {
   if (o.rejected) {
-    const reason = offlineFailureReason({ status: 200, code: o.rejected.code, message: o.rejected.message }, t);
+    const reason = offlineFailureReason({ status: 200, ...o.rejected }, t, 'answers' in o ? 'study.copy' : 'study.pilot');
     return t('study.offline.rejected', { reason });
   }
   return isLocalSynced(o) ? t('study.offline.synced') : t('study.offline.waiting');
@@ -806,7 +807,8 @@ type UnitData = {
  * du dirigeant, sans Caleb). Droit lu du SERVEUR (`pilotLock` / `canPilot`, absents = libre).
  */
 function pilotLocked(a: StudyOfflineAssembly): boolean {
-  return a.leader && (a.pilotLock != null || a.canPilot === false);
+  // JP 29/12 (§10.4) : offres coupées, un `pilotLock` gardé d'avant est ignoré ; tout dirigeant conduit l'étude.
+  return offersEnabled() && a.leader && (a.pilotLock != null || a.canPilot === false);
 }
 
 /** RG-BER-16 (JP 29/10) — assemblée gratuite d'abord, puis par nom. */

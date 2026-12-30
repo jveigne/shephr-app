@@ -11,6 +11,8 @@ import {
   canManageUnits,
   canManageZones,
   getAccessibleModules,
+  hasMemberSpace,
+  hasMinistryAccess,
   isSecretariat,
   primaryRoleKey,
 } from '../services/authApi';
@@ -21,6 +23,8 @@ import { MySubscriptionsLink } from './MySubscriptionsLink';
 import { StudyLiveBadge } from './StudyLiveBadge';
 import { useStudyAccess } from '../utils/studyAccess';
 import { useTeachingMenu } from '../utils/teachingAccess';
+import { useOffersEnabled } from '../utils/offers';
+import { useOrganisationAccess } from '../utils/organisationAccess';
 import { listAssemblyLocalities, listStudyLocalities, listTeachingLocalities } from '../services/assemblyApi';
 
 interface NavChild {
@@ -155,7 +159,12 @@ export function Sidebar() {
   const journalCities = hasAssembly ? journalCitiesQ.data ?? [] : [];
   const teachingCities = hasTeaching ? teachingCitiesQ.data ?? [] : [];
   const hasStudyCity = studyCities.length > 0 || journalCities.length > 0 || teachingCities.length > 0;
-  const studyCityLocked = ![...studyCities, ...journalCities, ...teachingCities].some((c) => c.entitled);
+  // JP 29/12 (contrat 29_12_2026/02 §3.6) : offres coupées → ni cadenas ni entrée « Offres ».
+  const offers = useOffersEnabled();
+  const { visible: hasOrganisation } = useOrganisationAccess();
+  /** Administrateur de ville ou d'équipe sans rôle de dirigeant : menu réduit (AppShell garde les routes). */
+  const delegateOnly = !hasMinistryAccess(me);
+  const studyCityLocked = offers && ![...studyCities, ...journalCities, ...teachingCities].some((c) => c.entitled);
 
   // Le /me ne porte ni la localité, ni — pour un DIRIGEANT_UNITE — la zone (zoneNames
   // n'est renseigné que pour le DIRIGEANT_SENIOR). On les résout par ID depuis l'unité du
@@ -205,13 +214,28 @@ export function Sidebar() {
     return (id: string) => map[id] ?? true;
   }, [me]);
 
-  const nav = useMemo(() => {
+  const nav = useMemo((): { sectionKey: string; items: NavItem[] }[] => {
+    const organisation: NavItem = { id: 'organisation', labelKey: 'nav.organisation', icon: 'tree', to: '/organisation' };
+    if (delegateOnly) {
+      return [
+        { sectionKey: 'nav.section.organisation', items: [organisation] },
+        {
+          sectionKey: 'nav.section.systeme',
+          items: [
+            ...(hasMemberSpace(me) ? [{ id: 'member-space', labelKey: 'nav.memberSpace', icon: 'user', to: '/my-goals' }] : []),
+            { id: 'settings', labelKey: 'nav.settings', icon: 'settings', to: '/settings' },
+          ],
+        },
+      ];
+    }
     return NAV.map((sec) => {
       let items = sec.items.map((item) =>
         item.children
           ? { ...item, children: item.children.filter((c) => canSeeStructureChild(c.id)) }
           : item,
       );
+      if (!offers) items = items.filter((i) => i.id !== 'offers');
+      if (hasOrganisation && sec.sectionKey === 'nav.section.organisation') items = [organisation, ...items];
       if (hasAssembly && sec.sectionKey === 'nav.section.pilotage') {
         items = [...items, { id: 'assembly', labelKey: 'nav.assembly', icon: 'calendar', to: '/assembly' }];
       }
@@ -241,7 +265,7 @@ export function Sidebar() {
       }
       return { ...sec, items };
     });
-  }, [hasMemberCare, hasAssembly, teaching.kind, teaching.to, teaching.courseName, hasStudyCity, studyCityLocked, hasEvents, canSeeStructureChild]);
+  }, [me, delegateOnly, offers, hasOrganisation, hasMemberCare, hasAssembly, teaching.kind, teaching.to, teaching.courseName, hasStudyCity, studyCityLocked, hasEvents, canSeeStructureChild]);
 
   const initials = (me?.fullName ?? 'A·')
     .split(' ')
@@ -368,6 +392,8 @@ export function Sidebar() {
             <div className="rl">
               {(() => {
                 const rk = primaryRoleKey(me);
+                // JP 29/12 : une délégation n'est pas un rôle, elle se nomme à part.
+                if (delegateOnly) return t('sidebar.delegate');
                 return rk ? t(`roles.${rk}`) : '';
               })()}
               <span

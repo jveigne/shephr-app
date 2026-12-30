@@ -277,7 +277,7 @@ export default function RecordDetailScreen() {
       {!!rejection && (
         <View style={styles.rejected}>
           <Text style={styles.rejectedText}>
-            {t('offline.care.notSent', { reason: offlineFailureReason(rejection.failure, t) })}
+            {t('offline.care.notSent', { reason: offlineFailureReason(rejection.failure, t, 'care.note') })}
           </Text>
           <View style={styles.rejectedActions}>
             <Pressable onPress={() => void resendCareObject(rejection.clientId)} accessibilityRole="button" hitSlop={8}>

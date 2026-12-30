@@ -21,9 +21,11 @@ import {
   getRoster,
   getUnitProgress,
   listAssemblyGuests,
+  listAssemblyUnits,
   listTeachingModules,
   type AssemblyGuest,
   type AssemblyGuestKind,
+  type AssemblyUnit,
   type MeetingDetail,
   type RosterEntry,
   type StudySessionSummary,
@@ -42,6 +44,7 @@ import { EMPTY_LOCAL, guestChoices, localDetail } from '@/services/offline/assem
 import {
   FRESH,
   RES_MODULES,
+  RES_UNITS,
   meetingStamp,
   resGuests,
   resMeeting,
@@ -52,6 +55,7 @@ import { stateAssembly, useStudyPackage } from '@/services/offline/studyPackage'
 import { useStudyLocal } from '@/services/offline/studyLocal';
 import { fmtIsoDay, type MeetingReportInput } from '@/utils/meetingReport';
 import { parseLocalDate, toLocalDate } from '@/utils/format';
+import { isoDayToText } from '@/utils/closedOnDate';
 import { notify } from '@/utils/dialogs';
 
 /** Parties portées par des chapitres (module désactivé reconstitué à partir d'un CR), dans l'ordre. */
@@ -167,6 +171,14 @@ export default function MeetingFormScreen() {
     ({ timeout }) => listAssemblyGuests(unitId!, false, { timeout }),
     { enabled: !!unitId, maxAgeMs: FRESH.guests, revalidateOnFocus: false },
   );
+  // JP 29/12 (contrat 29_12_2026/02 §10.5) : assemblée arrêtée ou fermée (dernière liste reçue) → la date s'arrête au
+  // jour d'effet. Jamais bloquant : la liste gardée peut dater, le serveur tranche.
+  const unitsRes = useOfflineResource<AssemblyUnit[]>(RES_UNITS, ({ timeout }) => listAssemblyUnits({ timeout }), {
+    maxAgeMs: FRESH.units,
+    revalidateOnFocus: false,
+  });
+  const unitRow = unitsRes.data?.find((u) => u.id === unitId) ?? null;
+  const stoppedOn = unitRow?.status && unitRow.status !== 'ACTIVE' ? (unitRow.statusEffectiveDate ?? null) : null;
   const roster = useMemo(() => rosterRes.data ?? [], [rosterRes.data]);
   const modules = useMemo(() => modulesRes.data ?? [], [modulesRes.data]);
   const readIds = useMemo(
@@ -506,6 +518,13 @@ export default function MeetingFormScreen() {
           <Text style={styles.dateText}>{fmtIsoDay(toLocalDate(date), t)}</Text>
           <Ionicons name="chevron-down" size={16} color={colors.ink3} />
         </Pressable>
+        {!!stoppedOn && toLocalDate(date) > stoppedOn && (
+          <Text style={[styles.hint, { color: colors.clay, marginTop: 8 }]}>
+            {t(unitRow?.status === 'FERMEE' ? 'offline.closedOn.closed' : 'offline.closedOn.inactive', {
+              date: isoDayToText(stoppedOn),
+            })}
+          </Text>
+        )}
       </Card>
 
       {/* Présents */}
