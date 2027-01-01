@@ -11,6 +11,7 @@ export function confirmDialog(
   message: string,
   confirmLabel = i18n.t('common.confirm'),
   destructive = false,
+  cancelLabel = i18n.t('common.cancel'),
 ): Promise<boolean> {
   if (Platform.OS === 'web') {
     return Promise.resolve(
@@ -19,7 +20,7 @@ export function confirmDialog(
   }
   return new Promise((resolve) => {
     Alert.alert(title, message, [
-      { text: i18n.t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
+      { text: cancelLabel, style: 'cancel', onPress: () => resolve(false) },
       {
         text: confirmLabel,
         style: destructive ? 'destructive' : 'default',

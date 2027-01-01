@@ -10,6 +10,7 @@ import {
   type ReminderScope,
   type ReminderScopeOption,
 } from '../services/goalsApi';
+import { placeDisplayName } from '../utils/countries';
 
 // ---------------------------------------------------------------------------------------------
 //  « Relancer » — rappel GROUPÉ des personnes qui n'ont pas soumis (lot G3, cadrage JP 14/09).
@@ -52,7 +53,9 @@ export function BulkReminderModal({ open, onClose }: { open: boolean; onClose: (
   const current = options.find((o) => keyOf(o) === selected) ?? null;
 
   const scopeLabel = (scope: ReminderScope) => t(`goals.remind.scope.${scope}`);
-  const currentLabel = current ? current.name ?? scopeLabel(current.scope) : '';
+  const nodeLabel = (scope: ReminderScope, name: string | null) =>
+    name ? placeDisplayName(scope, name) : scopeLabel(scope);
+  const currentLabel = current ? nodeLabel(current.scope, current.name) : '';
 
   const reset = () => {
     setSelected(null);
@@ -105,7 +108,7 @@ export function BulkReminderModal({ open, onClose }: { open: boolean; onClose: (
         open={open}
         onClose={close}
         title={t('goals.remind.doneTitle')}
-        sub={done.scopeName ?? scopeLabel(done.scope)}
+        sub={nodeLabel(done.scope, done.scopeName)}
         footer={
           <Button variant="primary" onClick={close}>
             {t('goals.remind.backCta')}
@@ -221,7 +224,7 @@ export function BulkReminderModal({ open, onClose }: { open: boolean; onClose: (
                 <ScopeRow
                   key={keyOf(o)}
                   option={o}
-                  label={o.name ?? scopeLabel(o.scope)}
+                  label={nodeLabel(o.scope, o.name)}
                   caption={scopeLabel(o.scope)}
                   selected={selected === keyOf(o)}
                   onSelect={() => {

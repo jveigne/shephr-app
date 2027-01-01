@@ -56,6 +56,7 @@ import {
   useLeadOfflineLine,
   useLeadResource,
 } from '@/services/offline/leadCache';
+import { countryDisplayName } from '@/utils/countries';
 
 /**
  * Hiérarchie des dirigeants (Lot H3 — 21/07) : arbre du leadership renvoyé par le backend,
@@ -139,7 +140,7 @@ type UnitEntry = { unit: HierarchyUnitView; leaderName?: string };
  * <p>J-4 (14/09) : uniquement les assemblées portées par l'arbre de supervision. Les assemblées
  * du périmètre sans dirigeant ne sont plus ajoutées ici — elles sont sur l'écran Structure.
  */
-function flattenUnits(nodes: LeaderHierarchyNode[]): UnitEntry[] {
+function flattenUnits(nodes: LeaderHierarchyNode[], language: string): UnitEntry[] {
   // Une assemblée dirigée à plusieurs (ex. « Segoulin & Ishimwe ») apparaît sous chacun de ses
   // dirigeants dans l'arbre : une seule ligne ici, les noms réunis (clé React = id d'assemblée).
   const byId = new Map<string, UnitEntry>();
@@ -156,8 +157,9 @@ function flattenUnits(nodes: LeaderHierarchyNode[]): UnitEntry[] {
   nodes.forEach(walk);
   const out = Array.from(byId.values());
   // Regroupement pays → région → ville (22/07) : le tri porte l'ordre des sections.
+  const country = (e: UnitEntry) => countryDisplayName({ name: e.unit.countryName ?? '' }, language);
   return out.sort((a, b) =>
-    (a.unit.countryName ?? '').localeCompare(b.unit.countryName ?? '')
+    country(a).localeCompare(country(b))
     || (a.unit.zoneName ?? '').localeCompare(b.unit.zoneName ?? '')
     || (a.unit.localityName ?? '').localeCompare(b.unit.localityName ?? '')
     || (a.unit.name ?? '').localeCompare(b.unit.name ?? ''));
@@ -166,7 +168,7 @@ function flattenUnits(nodes: LeaderHierarchyNode[]): UnitEntry[] {
 export default function HierarchieScreen() {
   const insets = useSafeAreaInsets();
   const { me, isLeader } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { online } = useNetworkStatus();
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState<ViewMode>('leaders');
@@ -346,7 +348,7 @@ export default function HierarchieScreen() {
               <LeaderNodeRow key={root.id} node={root} depth={0} meId={me?.id ?? null} />
             ))
           : (() => {
-              const units = flattenUnits(roots);
+              const units = flattenUnits(roots, language);
               if (!error && roots.length > 0 && units.length === 0) {
                 return <Text style={styles.empty}>{t('hierarchy.noUnits')}</Text>;
               }
@@ -356,7 +358,9 @@ export default function HierarchieScreen() {
               let prevZone: string | null = null;
               let prevCity: string | null = null;
               units.forEach(({ unit, leaderName }) => {
-                const country = unit.countryName ?? t('hierarchy.ungrouped');
+                const country = unit.countryName
+                  ? countryDisplayName({ name: unit.countryName }, language)
+                  : t('hierarchy.ungrouped');
                 const zone = unit.zoneName ?? t('hierarchy.ungrouped');
                 const city = unit.localityName ?? t('hierarchy.ungrouped');
                 if (country !== prevCountry) {

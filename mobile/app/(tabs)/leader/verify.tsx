@@ -9,6 +9,7 @@ import Chip from '@/components/Chip';
 import Amount from '@/components/Amount';
 import ErrorBanner from '@/components/ErrorBanner';
 import DeclarationStatusPill from '@/components/DeclarationStatusPill';
+import GuestBadge from '@/components/GuestBadge';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -201,6 +202,7 @@ export default function VerifyQueueScreen() {
                     <Text style={styles.donor} numberOfLines={1}>
                       {d.userFullName}
                     </Text>
+                    {d.guest && <GuestBadge />}
                     <Text style={styles.meta} numberOfLines={1}>
                       {fmtDate(parseLocalDate(d.donationDate))}
                       {d.unitName ? ` · ${d.unitName}` : ''}

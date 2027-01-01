@@ -27,6 +27,7 @@ export function CountryDialPicker({
         id: c.iso,
         label: `${flagEmoji(c.iso)}  ${lang === 'en' ? c.nameEn : c.name}`,
         meta: c.dial,
+        keywords: `${c.name} ${c.nameEn}`,
       })),
     [lang],
   );

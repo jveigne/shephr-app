@@ -32,6 +32,7 @@ import {
 import { DOCUMENTS_READ, offlineReadableSlugs, readDocumentStore } from '@/services/documentReadCache';
 import { buildFolderTree, folderPath, type FolderNode } from '@/utils/documentFolders';
 import { goBack } from '@/utils/navigation';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * Plan 18/10 (§6.3, RG-DOC-09) — ESPACE DOCUMENTS de l'app. D-DOC-14 (JP 18/10) [HYPOTHÈSE] : une
@@ -147,7 +148,9 @@ export default function DocumentsScreen() {
   const scopeLabel = (d: DocumentListItem) => {
     if (d.scopeLevel === 'MINISTRY') return t('documents.space.wholeMinistry');
     if (d.scopeLevel === 'UNIT' && d.scopeId && d.scopeId === me?.goalUnitId) return t('documents.space.myAssembly');
-    return d.scopeName ?? t(`documents.scope.${d.scopeLevel}`);
+    return d.scopeName
+      ? nodeDisplayName(d.scopeLevel, d.scopeName, language)
+      : t(`documents.scope.${d.scopeLevel}`);
   };
 
   const pathLabel = (d: DocumentListItem) => {

@@ -410,3 +410,10 @@ Variables : `VITE_API_BASE_URL` pour `web/` (⚠ nom différent de `VITE_API_URL
     - **Comptes** : le mot de passe provisoire n'existe que dans l'état de `CredentialsModal` (hors react-query et stockage ; ni Échap ni clic extérieur ne ferment). Ne jamais le journaliser ni le mettre en cache.
     - **Connexion** : identifiant **ou** e-mail ; 422 `PASSWORD_CHANGE_REQUIRED` → `FirstPasswordChange` (`POST /api/auth/password/first-change`), sans session avant le changement.
     - **`Structure › Assemblées`** : l'interrupteur « Statut » suit `actions` du serveur et n'est envoyé que s'il change ; supprimer = superAdmin, sinon fermer.
+
+31. **Retour de Rhoda (JP 30/12)** : contrat `cmfipraise-backend/docs/shephr/30_12_2026/02_Contrat_Retour_Rhoda.md` (§13 = écarts).
+    - **Anglais visible** : « house church » (jamais « assembly »), « Locality » (niveau ZONE), « City » (ville), « is not listed ». Clés, code et français inchangés ; un test mobile (`tests/rhoda.test.js`) contrôle `en.json`.
+    - **Noms de pays** : toujours par `countryDisplayName` (`utils/countries.ts`, web et mobile ; `src/lib/countries.ts` au back-office) — les trois copies suivent la même règle, les modifier **ensemble**.
+    - **Dons (mobile)** : mode de paiement, sujets de prière (détail seulement, jamais en stockage local), don d'un invité (`leader/guest.tsx`, trésorier affecté). La carte « Envoyer un rappel » est retirée à dessein.
+    - **Gift Aid** (`GiftAidModal`, `giftAidApi.ts`) : texte légal **du serveur**, jamais dans les fichiers de langue ; case jamais précochée ; envoyer `textVersion` et `charityName` du texte affiché. Un refus ne bloque jamais le don.
+    - **Exports de dons** : passer par `services/exportFiles.ts` (dossier purgé avant export, à la déconnexion, au démarrage) — ils portent des noms et des adresses.

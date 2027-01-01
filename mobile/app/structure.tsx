@@ -51,6 +51,7 @@ import {
   useLeadResource,
 } from '@/services/offline/leadCache';
 import { fmtDate } from '@/utils/format';
+import { countryDisplayName, countryOptions } from '@/utils/countries';
 
 type Level = 'countries' | 'zones' | 'localities' | 'units';
 
@@ -69,7 +70,7 @@ const errMsg = (e: any, fb: string) =>
 export default function StructureScreen() {
   const insets = useSafeAreaInsets();
   const { me } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   // Recette 15/09 (JP) — CET ÉCRAN NE FAIT PLUS QU'UNE CHOSE : créer une assemblée.
   // Les onglets Régions / Villes ont été retirés : gérer nation/région/ville depuis le mobile
   // ne servait à rien (listes en lecture pour presque tout le monde). La capacité n'est pas
@@ -251,7 +252,7 @@ export default function StructureScreen() {
             [t('structure.units'), me?.unitNames],
             [t('structure.localities'), me?.cityNames],
             [t('structure.zones'), me?.zoneNames],
-            [t('structure.countries'), me?.countryNames],
+            [t('structure.countries'), me?.countryNames?.map((name) => countryDisplayName({ name }, language))],
           ] as [string, string[] | null | undefined][])
             .filter(([, names]) => names && names.length > 0)
             .map(([label, names]) => (
@@ -325,7 +326,7 @@ export default function StructureScreen() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.itemName}>{h.name}</Text>
                     <Text style={styles.itemMeta}>
-                      {[h.cityName, h.regionName, h.nationName].filter(Boolean).join(' · ')
+                      {[h.cityName, h.regionName, h.nationName && countryDisplayName({ name: h.nationName }, language)].filter(Boolean).join(' · ')
                         || t('structure.historyNoPlace')}
                     </Text>
                     {/* `createdByName` est null pour les assemblées créées avant la traçabilité
@@ -383,7 +384,7 @@ function StructureFormModal({
   onSaved: () => Promise<void>;
   onDelete: (lvl: Level, id: string, name: string) => Promise<void>;
 }) {
-  const { t } = useLanguage();
+  const { t, language: uiLanguage } = useLanguage();
   const contact = useContactSettings();
   const [name, setName] = useState('');
   const [parentId, setParentId] = useState('');
@@ -457,14 +458,14 @@ function StructureFormModal({
   }, [leaderQuery, canPickLeader]);
 
   const parentLabel = level === 'zones' ? t('structure.parentCountry') : level === 'localities' ? t('structure.parentZone') : t('structure.parentLocality');
+  const nationOptions = useMemo(() => countryOptions(countries, uiLanguage), [countries, uiLanguage]);
   const parents = level === 'zones'
-    ? countries.map((c) => ({ id: c.id, name: c.name }))
+    ? nationOptions
     : level === 'localities'
     ? zones.map((z) => ({ id: z.id, name: z.name }))
     : localities.map((l) => ({ id: l.id, name: l.name }));
 
   // --- Cascade Nation → Région → Ville (assemblées uniquement) ---
-  const countryOptions = useMemo(() => countries.map((c) => ({ id: c.id, name: c.name })), [countries]);
   const zoneOptions = useMemo(() => {
     const list = zones.filter((z) => z.countryId === countryId).map((z) => ({ id: z.id, name: z.name }));
     // Échappatoire pour les villes sans région — voir NO_ZONE.
@@ -553,11 +554,11 @@ function StructureFormModal({
                 <SelectField
                   inline
                   label={t('structure.parentCountry')}
-                  options={countryOptions}
-                  pick={countryOptions.find((c) => c.id === countryId) ?? null}
+                  options={nationOptions}
+                  pick={nationOptions.find((c) => c.id === countryId) ?? null}
                   onChange={(c) => pickCountry(c.id)}
                 />
-                {countryOptions.length === 0 && (
+                {nationOptions.length === 0 && (
                   <Text style={styles.empty}>{t('structure.noParent', { parent: t('structure.parentCountry').toLowerCase() })}</Text>
                 )}
 

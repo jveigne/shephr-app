@@ -259,7 +259,10 @@ export function DashboardPage() {
             {recent.map((d) => (
               <div className="activity-row" key={d.id}>
                 <div className="dt">{fmtDateLabel(d.donationDate)}</div>
-                <div className="who">{d.userFullName}</div>
+                <div className="who">
+                  {d.userFullName}
+                  {d.guest && <> <Badge tone="earth">{t('donations.guest')}</Badge></>}
+                </div>
                 <div className="where">
                   {d.unitName ?? '—'}
                 </div>

@@ -57,6 +57,7 @@ import { GoalTimeline } from '../components/GoalTimeline';
 import { YearPicker } from '../components/YearPicker';
 import { currencySymbol, fmtAmount, fmtDateLabel, toLocalDate } from '../utils/format';
 import { goalName } from '../utils/goalName';
+import { continentDisplayName, countryDisplayName, placeDisplayName, sortCountries } from '../utils/countries';
 
 const errMsg = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -352,7 +353,10 @@ export function GoalsPage() {
   const noScope = !hasUnit && !hasPerimeter && !ministryWide && !showPerimeter;
 
   const zoneName = zonesQ.data?.find((z) => z.id === zoneId)?.name ?? null;
-  const countryName = (id: string) => countriesQ.data?.find((c) => c.id === id)?.name ?? null;
+  const countryName = (id: string) => {
+    const c = countriesQ.data?.find((x) => x.id === id);
+    return c ? countryDisplayName(c) : null;
+  };
 
   const lineCols: Column<GoalLine & { id: string }>[] = [
     {
@@ -1599,7 +1603,7 @@ function NationRegionsBlock({
   const levelLabel = data.regionLabel === 'STATE' ? t('views.statesHeading') : t('views.regionsHeading');
   return (
     <div style={{ marginTop: 18 }}>
-      <h3 style={{ margin: '0 0 4px' }}>{levelLabel}{data.nationName ? ` — ${data.nationName}` : ''}</h3>
+      <h3 style={{ margin: '0 0 4px' }}>{levelLabel}{data.nationName ? ` — ${countryDisplayName({ name: data.nationName })}` : ''}</h3>
       <p style={{ margin: '0 0 10px', color: 'var(--ink-400)', fontSize: 13 }}>{t('views.regionsIntro')}</p>
       {data.regions.map((r) => (
         <div key={r.regionId} className="card" style={{ padding: '12px 16px', marginBottom: 10 }}>
@@ -1836,7 +1840,7 @@ function GlobalSummarySection({ goal, currency, year, drill = true }: { goal: Ac
           {summary.continents.map((continent) => (
             <div key={continent.continentId} style={{ marginTop: 16 }}>
               <h4 style={{ margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: 10 }}>
-                {continent.name}{' '}
+                {continentDisplayName(continent)}{' '}
                 <span style={{ fontWeight: 400, fontSize: 13, color: 'var(--ink-400)' }}>
                   {t('goals.continentSubmitted', {
                     submitted: continent.submittedMembers,
@@ -1916,10 +1920,10 @@ function DrillView({
           <span key={step.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <Icon name="chevRight" size={11} />
             {i === path.length - 1 ? (
-              <strong style={{ fontSize: 13 }}>{step.name}</strong>
+              <strong style={{ fontSize: 13 }}>{placeDisplayName(step.level, step.name)}</strong>
             ) : (
               <button type="button" style={crumbStyle} onClick={() => setPath(path.slice(0, i + 1))}>
-                {step.name}
+                {placeDisplayName(step.level, step.name)}
               </button>
             )}
           </span>
@@ -2284,13 +2288,13 @@ function MembersGoalsBlock({
 function DrillCountries({ continentId, onOpen }: { continentId: string; onOpen: (id: string, name: string) => void }) {
   const { t } = useTranslation();
   const countriesQ = useQuery({ queryKey: ['admin', 'countries'], queryFn: listCountries });
-  const rows = (countriesQ.data ?? []).filter((c) => c.continentId === continentId);
+  const rows = sortCountries((countriesQ.data ?? []).filter((c) => c.continentId === continentId));
   return (
     <div style={{ marginTop: 16 }}>
       <h4 style={{ margin: '0 0 8px' }}>{t('goals.pays')}</h4>
       <Table
         columns={[
-          { label: t('goals.pays'), render: (c: (typeof rows)[number]) => <strong>{c.name}</strong> },
+          { label: t('goals.pays'), render: (c: (typeof rows)[number]) => <strong>{countryDisplayName(c)}</strong> },
           { label: t('goals.code'), render: (c) => c.code },
           {
             label: '',
@@ -2318,7 +2322,7 @@ function DrillZones({ countryId, onOpen }: { countryId: string; onOpen: (id: str
       <Table
         columns={[
           { label: t('common.zone'), render: (z: (typeof rows)[number]) => <strong>{z.name}</strong> },
-          { label: t('goals.pays'), render: (z) => z.countryName },
+          { label: t('goals.pays'), render: (z) => countryDisplayName({ name: z.countryName, code: z.countryCode }) },
           {
             label: '',
             style: { width: 40 },

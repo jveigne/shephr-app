@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import type { EventResponse, EventType, OrgLevel, Page, ScopeNode, StatsLevel } from '../services/eventsApi';
+import { countrySearchText, placeDisplayName } from './countries';
 import { toLocalDate } from './format';
 
 // ---------------------------------------------------------------------------------------------
@@ -204,12 +205,17 @@ export const levelKey = (level: OrgLevel | StatsLevel): string => `events.level.
 export function scopeOptions(
   scopes: ScopeNode[],
   tr: (key: string) => string,
-): { id: string; label: string; sub: string }[] {
+): { id: string; label: string; sub: string; keywords?: string }[] {
   const byId = new Map(scopes.map((s) => [s.id, s]));
   return scopes.map((s) => {
     const parent = s.parentId ? byId.get(s.parentId) : undefined;
     const level = tr(levelKey(s.level));
-    return { id: s.id, label: s.name, sub: parent ? `${level} · ${parent.name}` : level };
+    return {
+      id: s.id,
+      label: placeDisplayName(s.level, s.name),
+      sub: parent ? `${level} · ${placeDisplayName(parent.level, parent.name)}` : level,
+      keywords: s.level === 'COUNTRY' ? countrySearchText(s) : undefined,
+    };
   });
 }
 

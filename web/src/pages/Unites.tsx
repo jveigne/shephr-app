@@ -39,6 +39,7 @@ import {
 import { contactMailto, contactWhatsapp, useContactSettings } from '../services/contactApi';
 import { ConfirmDelete } from './Zones';
 import { getAssembly, type AssemblyStatus } from '../services/organisationApi';
+import { countryDisplayName, countryOptions as toCountryOptions } from '../utils/countries';
 import { AssemblyStatusBadge } from '../components/organisation/shared';
 
 /** JP 29/12 (contrat 29_12_2026/02 §8) : un serveur antérieur n'envoie que `active`. */
@@ -318,7 +319,7 @@ function AssemblyHistory() {
     },
     { label: t('common.locality'), render: (r) => r.cityName ?? t('common.none') },
     { label: t('common.zone'), render: (r) => r.regionName ?? t('common.none') },
-    { label: t('units.histColNation'), render: (r) => r.nationName ?? t('common.none') },
+    { label: t('units.histColNation'), render: (r) => countryDisplayName({ name: r.nationName }) || t('common.none') },
     {
       label: t('units.histColCreatedBy'),
       // createdByName null = assemblée créée AVANT la migration org/18 : auteur inconnu, « — ».
@@ -425,7 +426,7 @@ function UnitFormModal({
   submitting: boolean;
   onSubmit: (v: { localityId: string; name: string; active: boolean; leaderUserId?: string; language: Language }) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // Charge les coordonnées de support et fait re-rendre quand elles arrivent : `contactMailto` /
   // `contactWhatsapp` lisent une valeur SYNCHRONE alimentée par ce hook.
   useContactSettings();
@@ -477,8 +478,8 @@ function UnitFormModal({
   }, [open, unit, localities, zones, countries]);
 
   const countryOptions = useMemo(
-    () => countries.map((c) => ({ id: c.id, label: c.name })),
-    [countries],
+    () => toCountryOptions(countries, i18n.language),
+    [countries, i18n.language],
   );
   const zoneOptions = useMemo(() => {
     const list = zones

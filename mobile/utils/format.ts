@@ -21,8 +21,11 @@ const MONTH_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juil
 export const fmtDate = (d: Date): string =>
   `${d.getDate()} ${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 
-export const fmtDateLong = (d: Date): string =>
-  `${d.getDate()} ${MONTH_LONG[d.getMonth()]} ${d.getFullYear()}`;
+const MONTH_LONG_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** `language` facultatif (JP 30/12) : sans lui, le mois reste en français, comme avant. */
+export const fmtDateLong = (d: Date, language = 'fr'): string =>
+  `${d.getDate()} ${(language.startsWith('en') ? MONTH_LONG_EN : MONTH_LONG)[d.getMonth()]} ${d.getFullYear()}`;
 
 export const monthLabel = (monthIndex: number, long = false): string =>
   long ? MONTH_LONG[monthIndex] : MONTH_SHORT[monthIndex];

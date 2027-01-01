@@ -121,6 +121,8 @@ export interface PickerOption {
   sub?: string;
   /** Valeur alignée à droite de la ligne (ex. l'indicatif d'un pays). */
   meta?: string;
+  /** Texte trouvé par la recherche mais non affiché (ex. le nom du pays dans l'autre langue). */
+  keywords?: string;
 }
 
 /** Comparaison sans accents : « senegal » doit trouver « Sénégal ». */
@@ -164,7 +166,7 @@ export function Picker({
     const q = foldAccents(query.trim());
     if (!q) return options;
     return options.filter((o) =>
-      foldAccents(`${o.label} ${o.sub ?? ''} ${o.meta ?? ''}`).includes(q),
+      foldAccents(`${o.label} ${o.sub ?? ''} ${o.meta ?? ''} ${o.keywords ?? ''}`).includes(q),
     );
   }, [options, query]);
 

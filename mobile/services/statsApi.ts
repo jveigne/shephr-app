@@ -1,8 +1,9 @@
 import type { AxiosRequestConfig } from 'axios';
 import { Platform } from 'react-native';
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { apiClient } from '@/services/apiClient';
+import { exportDirectory, purgeExportFiles } from '@/services/exportFiles';
 import type { DeclarationStatus } from '@/services/donationApi';
 
 export interface CurrencyTotal {
@@ -65,15 +66,14 @@ interface PeriodParams extends StatusParam {
   to?: string;
 }
 
-export async function getSummary(
-  unitId?: string,
-  status?: DeclarationStatus,
-  config?: AxiosRequestConfig,
-): Promise<DonationSummary> {
-  // D-HL-37 (JP 08/12) : `config` facultatif (délai / jeton épinglé des lectures de pilotage hors ligne).
+/**
+ * Mes PROPRES dons (JP 30/12, RG-RHO-09) : sans `mine`, un trésorier reçoit le total de tout son périmètre, dons
+ * d'invités compris. Un serveur antérieur ignore le paramètre.
+ */
+export async function getMySummary(config?: AxiosRequestConfig): Promise<DonationSummary> {
   const { data } = await apiClient.get<DonationSummary>(
     '/api/church/donations/stats/summary',
-    { ...config, params: { unitId, status } },
+    { ...config, params: { mine: true } },
   );
   return data;
 }
@@ -161,10 +161,17 @@ export async function downloadExport(
   format: ExportFormat = 'csv',
   params: ExportParams = {},
 ): Promise<void> {
-  const url = buildExportUrl(format, params);
   const today = new Date().toISOString().slice(0, 10);
-  const filename = `donations-${today}.${format}`;
+  await downloadFile(buildExportUrl(format, params), `donations-${today}.${format}`, format);
+}
 
+/** Dons vérifiés en GBP couverts par un accord (JP 30/12, contrat 30_12_2026/02 §5.5) ; trésorier affecté, audité. */
+export async function downloadGiftAidExport(params: { from: string; to: string; countryId: string }): Promise<void> {
+  const q = new URLSearchParams(params);
+  await downloadFile(`/api/church/donations/gift-aid/export?${q.toString()}`, `gift-aid-${params.from}-${params.to}.csv`, 'csv');
+}
+
+async function downloadFile(url: string, filename: string, format: ExportFormat): Promise<void> {
   if (Platform.OS === 'web') {
     const { data } = await apiClient.get<Blob>(url, { responseType: 'blob' });
     const href = URL.createObjectURL(new Blob([data], { type: EXPORT_MIME[format] }));
@@ -182,11 +189,20 @@ export async function downloadExport(
   const { data } = await apiClient.get<ArrayBuffer>(url, { responseType: 'arraybuffer' });
   // API `File`/`Paths` d'expo-file-system 19 : `write` prend les octets tels quels — pas de
   // détour par du base64, qui doublerait la taille en mémoire pour un export volumineux.
-  const file = new File(Paths.cache, filename);
-  file.create({ overwrite: true });
-  file.write(new Uint8Array(data));
   if (!(await Sharing.isAvailableAsync())) {
     throw new Error('SHARING_UNAVAILABLE');
   }
-  await Sharing.shareAsync(file.uri, { mimeType: EXPORT_MIME[format], UTI: format });
+  purgeExportFiles();
+  const dir = exportDirectory();
+  dir.create({ idempotent: true, intermediates: true });
+  const file = new File(dir, filename);
+  try {
+    file.create({ overwrite: true });
+    file.write(new Uint8Array(data));
+    await Sharing.shareAsync(file.uri, { mimeType: EXPORT_MIME[format], UTI: format });
+  } finally {
+    // Android rend la main dès l'app choisie, qui lit peut-être encore le fichier : il part au prochain export, à la
+    // déconnexion ou au démarrage.
+    if (Platform.OS === 'ios') purgeExportFiles();
+  }
 }

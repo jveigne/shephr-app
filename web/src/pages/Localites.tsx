@@ -17,6 +17,7 @@ import {
 import { useToast } from '../components/Toast';
 import { useAuth } from '../hooks/useAuth';
 import { canManageLocalities, isSecretariat } from '../services/authApi';
+import { countryDisplayName, countrySearchText } from '../utils/countries';
 import {
   createLocality,
   deleteLocality,
@@ -75,7 +76,7 @@ export function LocalitesPage() {
     const all = localitiesQ.data ?? [];
     if (!search) return all;
     const q = search.toLowerCase();
-    return all.filter((l) => `${l.name} ${l.zoneName ?? ''} ${l.country ?? ''}`.toLowerCase().includes(q));
+    return all.filter((l) => `${l.name} ${l.zoneName ?? ''} ${countrySearchText({ name: l.country })}`.toLowerCase().includes(q));
   }, [localitiesQ.data, search]);
 
   const zones = zonesQ.data ?? [];
@@ -87,7 +88,7 @@ export function LocalitesPage() {
       label: t('common.zone'),
       render: (l) => l.zoneName ? <Badge tone="earth">{l.zoneName}</Badge> : <span style={{ color: 'var(--ink-400)' }}>{t('localities.outOfZone')}</span>,
     },
-    { label: t('common.country'), render: (l) => l.country ?? <span style={{ color: 'var(--ink-400)' }}>—</span> },
+    { label: t('common.country'), render: (l) => countryDisplayName({ name: l.country }) || <span style={{ color: 'var(--ink-400)' }}>—</span> },
     ...(canWrite || canDelete
       ? [{
           label: '',
@@ -216,7 +217,7 @@ function LocalityFormModal({
   }, [open, locality, zones]);
 
   const valid = name.trim().length > 0 && zoneId !== '';
-  // Le libellé « pays » est dérivé de la zone choisie (Country -> Zone -> Locality).
+  // Le libellé « pays » est dérivé de la zone choisie (Country -> Zone -> Locality) — nom français ENREGISTRÉ.
   const country = zones.find((z) => z.id === zoneId)?.countryName ?? '';
 
   return (
@@ -242,7 +243,7 @@ function LocalityFormModal({
         <Field label={t('common.zone')}>
           <Select value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
             {zones.map((z) => (
-              <option key={z.id} value={z.id}>{z.name} — {z.countryName}</option>
+              <option key={z.id} value={z.id}>{z.name} — {countryDisplayName({ name: z.countryName, code: z.countryCode })}</option>
             ))}
           </Select>
         </Field>

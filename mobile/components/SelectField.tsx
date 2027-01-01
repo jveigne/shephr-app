@@ -11,6 +11,8 @@ import { useLanguage } from '@/contexts/LanguageContext';
 export interface SelectOption {
   id: string;
   name: string;
+  /** Autres mots qui trouvent l'option (JP 30/12 : un pays se cherche en français comme en anglais). */
+  search?: string;
 }
 
 /**
@@ -44,7 +46,9 @@ export default function SelectField<T extends SelectOption>({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
-  const shown = q.length === 0 ? options : options.filter((o) => o.name.toLowerCase().includes(q));
+  const shown = q.length === 0 ? options : options.filter((o) => `${o.name} ${o.search ?? ''}`.toLowerCase().includes(q));
+  // Le libellé vient des options : un appelant peut garder le nom d'origine du serveur dans `pick`.
+  const pickedName = pick && (options.find((o) => o.id === pick.id) ?? pick).name;
   const SEARCH_FROM = 8;
 
   const close = () => {
@@ -101,7 +105,7 @@ export default function SelectField<T extends SelectOption>({
           style={[styles.selectValue, !pick && styles.selectPlaceholder]}
           numberOfLines={1}
         >
-          {pick ? pick.name : t('common.choose')}
+          {pickedName ?? t('common.choose')}
         </Text>
         <Ionicons name={open && inline ? 'chevron-up' : 'chevron-down'} size={16} color={colors.ink3} />
       </Pressable>

@@ -105,7 +105,7 @@
   },
   "privacy": {
     "title": "Politique de confidentialité",
-    "updated": "Dernière mise à jour : 6 novembre 2026",
+    "updated": "Dernière mise à jour : 30 décembre 2026",
     "intro": "Shephr est une plateforme de gestion pour les ministères et les églises. Cette politique explique quelles données nous collectons, pourquoi, qui peut les consulter et comment vous en gardez le contrôle. Elle s'applique à l'application mobile Shephr comme au site web.",
     "controllerTitle": "Qui est responsable de vos données",
     "controllerText": "Shephr est édité par JEXCELLENCE SAS, 9 rue des Colonnes, 75002 Paris, France, responsable du traitement des données décrites ici. Votre ministère ou votre église, qui décide des personnes à inscrire et des modules activés, en est responsable conjointement pour les données de ses membres.",
@@ -116,9 +116,10 @@
       "account": "Compte : nom et prénom, identifiant de connexion (adresse e-mail), numéro de téléphone et indicatif pays, mot de passe (conservé sous forme chiffrée, jamais en clair).",
       "org": "Organisation : votre rattachement (ministère, région, ville, assemblée), vos rôles et le périmètre sur lequel vous avez des droits.",
       "goals": "Objectifs : les engagements que vous déclarez, leurs montants et leur suivi dans le temps.",
-      "donations": "Dons : les contributions que vous déclarez — montant, devise, date et catégorie. Shephr n'encaisse aucun paiement et ne collecte aucune donnée bancaire.",
+      "donations": "Dons : les contributions que vous déclarez — montant, devise, date et catégorie. Shephr n'encaisse aucun paiement et ne collecte aucune donnée bancaire. Vous pouvez y joindre un mode de paiement, et des sujets de prière que seuls vous et votre trésorier pouvez lire. Un trésorier peut enregistrer le don d'une personne sans compte : son nom et ce don.",
       "memberCare": "Suivi pastoral : lorsqu'un dirigeant vous accompagne, les informations de suivi qu'il saisit (état d'avancement, date de première rencontre, coordonnées, notes).",
-      "technical": "Technique : journaux de connexion et données de sécurité (date de connexion, adresse IP, type d'appareil) nécessaires au bon fonctionnement et à la protection des comptes."
+      "technical": "Technique : journaux de connexion et données de sécurité (date de connexion, adresse IP, type d'appareil) nécessaires au bon fonctionnement et à la protection des comptes.",
+      "giftAid": "Gift Aid (Royaume-Uni) : si vous l'acceptez, votre nom, votre adresse personnelle, votre code postal et le texte accepté, pour la réclamation auprès de HMRC."
     },
     "noTrackingTitle": "Ce que nous ne faisons pas",
     "noTracking": {
@@ -161,7 +162,7 @@
     },
     "retentionTitle": "Durée de conservation",
     "retentionText": "Nous conservons vos données tant que votre compte est actif. Après une demande de suppression, votre compte et les données associées sont retirés de nos systèmes actifs sous 30 jours au maximum.",
-    "retentionLegal": "Certaines données peuvent être conservées plus longtemps lorsque la loi l'exige — par exemple les registres liés aux dons, pour des obligations comptables — puis supprimées à l'issue du délai légal.",
+    "retentionLegal": "Certaines données peuvent être conservées plus longtemps lorsque la loi l'exige — par exemple les registres liés aux dons, pour des obligations comptables — puis supprimées à l'issue du délai légal. Les déclarations Gift Aid liées à un don sont conservées au moins 6 ans après la période comptable du dernier don concerné.",
     "rightsTitle": "Vos droits",
     "rightsIntro": "Conformément au RGPD et aux réglementations équivalentes, vous disposez des droits suivants :",
     "rights": {
@@ -760,7 +761,15 @@
     "drawerUnit": "Assemblée",
     "drawerNote": "Note",
     "physicalDeclared": "Don physique déclaré",
-    "physicalDeclaredText": "Espèces remises lors d'un culte. La saisie est verrouillée 24 h après création."
+    "physicalDeclaredText": "Don déjà remis ; aucun paiement ne passe par l'application.",
+    "paymentMethod": "Mode de paiement",
+    "paymentMethods": {
+      "CASH": "Espèces",
+      "CHEQUE": "Chèque",
+      "BANK_TRANSFER": "Virement bancaire"
+    },
+    "paymentNotSpecified": "Non précisé",
+    "guest": "Invité"
   },
   "exports": {
     "title": "Exports",
@@ -770,7 +779,7 @@
     "choosePeriod": "Choisir une période",
     "chooseSub": "Le fichier est généré au format CSV (UTF-8), prêt pour Excel.",
     "generating": "Génération en cours…",
-    "columnsInfo": "Colonnes : Date, Membre, Assemblée, Catégorie, Montant, Devise, Note. Les dons sont limités à votre périmètre de visibilité.",
+    "columnsInfo": "Colonnes principales : Date, Membre, Assemblée, Catégorie, Montant, Devise, Note, Mode de paiement, Invité. Les dons sont limités à votre périmètre de visibilité.",
     "exportDownloaded": "Export téléchargé",
     "presetReady": "{{title}} · fichier CSV prêt.",
     "exportFailed": "Export impossible",
@@ -845,7 +854,7 @@
     "nameLabel": "Nom (français)",
     "namePlaceholder": "Cameroun…",
     "nameEnLabel": "Nom (anglais)",
-    "nameEnHint": "Optionnel — le nom français est repris si vide.",
+    "nameEnHint": "Optionnel — rempli automatiquement pour un pays connu.",
     "nameEnPlaceholder": "Cameroon…",
     "codeLabel": "Code pays",
     "codeHint": "2 lettres (ISO 3166-1), ex. CM.",

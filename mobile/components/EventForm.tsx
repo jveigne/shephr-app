@@ -35,6 +35,7 @@ import {
 } from '@/utils/events';
 import { fmtIsoDay } from '@/utils/meetingReport';
 import { parseLocalDate, toLocalDate } from '@/utils/format';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * Lot E7 (plan 14/10, §6.3) — formulaire d'évènement EN LIGNE, deux usages :
@@ -162,8 +163,8 @@ export default function EventForm({
   const type = typeOptions.find((ty) => ty.id === typeId) ?? null;
   const target = nodes.find((n) => scopeKey(n) === scope) ?? null;
   const scopeOptions = useMemo(
-    () => nodes.map((n) => ({ id: scopeKey(n), name: `${t(`events.levels.${n.level}`)} · ${n.name}` })),
-    [nodes, t],
+    () => nodes.map((n) => ({ id: scopeKey(n), name: `${t(`events.levels.${n.level}`)} · ${nodeDisplayName(n.level, n.name, language)}` })),
+    [nodes, t, language],
   );
 
   const labelMissing = !!type?.requiresLabel && customLabel.trim() === '';
@@ -234,6 +235,7 @@ export default function EventForm({
           typeName: type.name,
           typeNameEn: type.nameEn,
           scopeName: target.name,
+          scopeLevel: target.level,
           evangelism: type.evangelism,
         });
       }
@@ -331,7 +333,7 @@ export default function EventForm({
         <Text style={styles.bannerText}>
           {target
             ? t(editing ? 'events.form.attachedTo' : 'events.form.plannedFor', {
-                node: t(`events.scopeOf.${target.level}`, { name: target.name }),
+                node: t(`events.scopeOf.${target.level}`, { name: nodeDisplayName(target.level, target.name, language) }),
               })
             : t('events.form.chooseScope')}
         </Text>

@@ -1,4 +1,5 @@
 import { apiClient } from '@/services/apiClient';
+import type { GuestGiftAidRequest, GuestGiftAidSummary } from '@/services/giftAidApi';
 
 /**
  * Lot T6/T7 (décision J-1, JP 14/09) — DEUX statuts, pas davantage.
@@ -11,10 +12,18 @@ import { apiClient } from '@/services/apiClient';
  */
 export type DeclarationStatus = 'DECLARE' | 'VERIFIE';
 
+/**
+ * Comment un don DÉJÀ REMIS l'a été (JP 30/12, contrat 30_12_2026/02 D-RHO-07) : une information, aucun encaissement.
+ * Mirrors com.excellence.back.donation.declaration.PaymentMethod
+ */
+export const PAYMENT_METHODS = ['CASH', 'CHEQUE', 'BANK_TRANSFER'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
 /** Mirrors com.excellence.back.donation.donation.dto.DonationResponse */
 export interface DonationResponse {
   id: string;
-  userId: string;
+  /** `null` pour le don d'un invité (JP 30/12) : `userFullName` porte alors son nom. */
+  userId: string | null;
   userFullName: string;
   unitId: string | null;
   unitName: string | null;
@@ -34,6 +43,9 @@ export interface DonationResponse {
    * (seed, import), alors réputé DÉCLARÉ. Le statut n'est pas recopié ici, par choix serveur.
    */
   declarationId: string | null;
+  /** JP 30/12 — absents d'un serveur antérieur. */
+  paymentMethod?: PaymentMethod | null;
+  guest?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -108,7 +120,8 @@ export interface DeclarationLineResponse {
 /** Mirrors com.excellence.back.donation.declaration.dto.DeclarationResponse */
 export interface DeclarationResponse {
   id: string;
-  userId: string;
+  /** `null` pour le don d'un invité (JP 30/12) : `userFullName` porte alors son nom. */
+  userId: string | null;
   userFullName: string;
   unitId: string | null;
   unitName: string | null;
@@ -128,6 +141,16 @@ export interface DeclarationResponse {
    */
   editable: boolean;
   lines: DeclarationLineResponse[];
+  // JP 30/12 (contrat 30_12_2026/02 §3) — absents d'un serveur antérieur.
+  paymentMethod?: PaymentMethod | null;
+  /**
+   * CONFIDENTIEL : rempli dans le détail seulement, pour l'auteur ou le trésorier de l'assemblée (RG-RHO-05). Ne jamais
+   * l'écrire dans le stockage du téléphone, ni signaler dans une liste qu'il existe.
+   */
+  prayerTopics?: string | null;
+  guest?: boolean;
+  recordedByName?: string | null;
+  giftAid?: GuestGiftAidSummary | null;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -151,6 +174,8 @@ export interface DeclarationCreateRequest {
   /** Doit égaler la somme des lignes — 422 `DECLARED_TOTAL_MISMATCH` sinon. */
   declaredTotal: number;
   lines: DeclarationLineRequest[];
+  paymentMethod?: PaymentMethod;
+  prayerTopics?: string;
 }
 
 /**
@@ -163,6 +188,24 @@ export interface DeclarationUpdateRequest {
   currency?: string;
   declaredTotal?: number;
   lines?: DeclarationLineRequest[];
+  /** JP 30/12 — les trois champs ci-dessous : absent = inchangé, `''` = effacé. */
+  paymentMethod?: PaymentMethod | '';
+  /** Écrit par l'auteur seulement. */
+  prayerTopics?: string;
+  /** Don d'un invité seulement ; ne peut pas être vidé. */
+  guestName?: string;
+}
+
+/** Mirrors com.excellence.back.donation.declaration.dto.GuestDeclarationRequest (JP 30/12). */
+export interface GuestDeclarationRequest {
+  unitId: string;
+  guestName: string;
+  donationDate: string;
+  currency: string;
+  declaredTotal: number;
+  lines: DeclarationLineRequest[];
+  paymentMethod?: PaymentMethod;
+  giftAid?: GuestGiftAidRequest;
 }
 
 export interface ListDeclarationsParams {
@@ -209,6 +252,12 @@ export async function createDeclaration(
     '/api/church/declarations',
     payload,
   );
+  return data;
+}
+
+/** Don d'un invité, déjà remis au trésorier : né vérifié, jamais compté comme son don personnel (JP 30/12). */
+export async function createGuestDeclaration(payload: GuestDeclarationRequest): Promise<DeclarationResponse> {
+  const { data } = await apiClient.post<DeclarationResponse>('/api/church/declarations/guest', payload);
   return data;
 }
 

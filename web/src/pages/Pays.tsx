@@ -18,6 +18,7 @@ import {
 import { useToast } from '../components/Toast';
 import { useAuth } from '../hooks/useAuth';
 import { isSecretariat } from '../services/authApi';
+import { continentDisplayName, countryDisplayName, countrySearchText, sortCountries } from '../utils/countries';
 import {
   createCountry,
   deleteCountry,
@@ -35,7 +36,8 @@ const errMsg = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
 export function PaysPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
   const queryClient = useQueryClient();
   const { push } = useToast();
   const { me } = useAuth();
@@ -63,18 +65,18 @@ export function PaysPage() {
   });
 
   const rows = useMemo(() => {
-    const all = countriesQ.data ?? [];
+    const all = sortCountries(countriesQ.data ?? [], lang);
     if (!search) return all;
     const q = search.toLowerCase();
-    return all.filter((c) => `${c.name} ${c.nameEn} ${c.code}`.toLowerCase().includes(q));
-  }, [countriesQ.data, search]);
+    return all.filter((c) => countrySearchText(c).toLowerCase().includes(q));
+  }, [countriesQ.data, search, lang]);
 
   const cols: Column<CountryResponse>[] = [
     {
       label: t('countries.colCountry'),
       render: (c) => (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontWeight: 500, color: 'var(--ink-900)' }}>{c.name}</span>
+          <span style={{ fontWeight: 500, color: 'var(--ink-900)' }}>{countryDisplayName(c, lang)}</span>
           <Badge tone="gray">{c.code}</Badge>
         </span>
       ),
@@ -158,7 +160,7 @@ export function PaysPage() {
 
       <ConfirmDelete
         open={toDelete != null}
-        label={toDelete ? t('countries.deleteLabel', { name: toDelete.name }) : ''}
+        label={toDelete ? t('countries.deleteLabel', { name: countryDisplayName(toDelete, lang) }) : ''}
         submitting={deleteM.isPending}
         onClose={() => setToDelete(null)}
         onConfirm={() => toDelete && deleteM.mutate(toDelete.id)}
@@ -185,8 +187,7 @@ function CountryFormModal({
     name: string; nameEn: string; defaultCurrency: string;
   }) => void;
 }) {
-  const { t, i18n } = useTranslation();
-  const isEn = (i18n.resolvedLanguage || i18n.language) === 'en';
+  const { t } = useTranslation();
   const [continentId, setContinentId] = useState('');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -226,7 +227,8 @@ function CountryFormModal({
                 continentId,
                 code: code.trim().toUpperCase(),
                 name: name.trim(),
-                nameEn: nameEn.trim() || name.trim(),
+                // Vide : nom anglais de la table (code, puis nom), jamais le nom français d'un pays connu.
+                nameEn: nameEn.trim() || countryDisplayName({ name, code }, 'en'),
                 defaultCurrency: currency.trim().toUpperCase(),
               })
             }
@@ -240,7 +242,7 @@ function CountryFormModal({
         <Field label={t('countries.continentLabel')}>
           <Select value={continentId} onChange={(e) => setContinentId(e.target.value)}>
             {continents.map((c) => (
-              <option key={c.id} value={c.id}>{isEn ? c.nameEn : c.name}</option>
+              <option key={c.id} value={c.id}>{continentDisplayName(c)}</option>
             ))}
           </Select>
         </Field>

@@ -18,6 +18,7 @@ import { goalName } from '../utils/goalName';
 import { fmtAmount } from '../utils/format';
 import { FEATURES } from '../config/features';
 import { useOffersEnabled } from '../utils/offers';
+import { countryDisplayName } from '../utils/countries';
 
 // Hiérarchie des dirigeants (21/07) — arbre du leadership renvoyé par le backend, déjà scopé
 // par rôle (SUBTREE dirigeant / CHAIN membre / MINISTRY leader-secrétariat-superadmin).
@@ -322,7 +323,7 @@ export function HierarchyPage() {
                   <span style={{ fontWeight: 600 }}>{unit.name ?? t('hierarchy.unnamedUnit')}</span>
                   {(unit.localityName || unit.countryName) && (
                     <span style={{ color: 'var(--ink-500)', fontSize: 12 }}>
-                      · {[unit.localityName, unit.zoneName, unit.countryName].filter(Boolean).join(' · ')}
+                      · {[unit.localityName, unit.zoneName, countryDisplayName({ name: unit.countryName })].filter(Boolean).join(' · ')}
                     </span>
                   )}
                   <Badge tone="warn">{t('hierarchy.needsLeader')}</Badge>

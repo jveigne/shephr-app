@@ -32,11 +32,11 @@ import { useLanguage } from '@/contexts/LanguageContext';
  * `DECLARE` et se fige une fois vérifiée. Le droit d'écrire est SERVER-DRIVEN (`editable`) — on
  * l'affiche, on ne le recalcule pas, comme pour `editable` côté Goals.
  *
- * <p>Ni « Référence », ni « Moyen » : le module est 100 % déclaratif (D0-10), et la référence
- * « CMCI-xxxx » était fabriquée côté client à partir de l'id, nom de client en dur compris.
+ * <p>Pas de « Référence » : le module est 100 % déclaratif, et la référence « CMCI-xxxx » était fabriquée côté client.
+ * Mode de paiement et sujets de prière de l'auteur : JP 30/12.
  */
 export default function DeclarationDetailScreen() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   // Lot T5 — libellé et apparence des rubriques, depuis le référentiel du ministère. Une rubrique
   // désactivée depuis reste lisible (repli i18n) : pas de trou dans l'historique.
   const { labelOf, metaOf } = useDonationCategories();
@@ -121,7 +121,7 @@ export default function DeclarationDetailScreen() {
             size={52}
             showDecimals
           />
-          <Text style={styles.dateLine}>{fmtDateLong(date)}</Text>
+          <Text style={styles.dateLine}>{fmtDateLong(date, language)}</Text>
           <View style={{ marginTop: 10 }}>
             <DeclarationStatusPill status={declaration.status} />
           </View>
@@ -174,7 +174,7 @@ export default function DeclarationDetailScreen() {
               <Text style={styles.metaValue}>{declaration.verifiedByName ?? '—'}</Text>
               {!!declaration.verifiedAt && (
                 <Text style={styles.metaSub}>
-                  {fmtDateLong(new Date(declaration.verifiedAt))}
+                  {fmtDateLong(new Date(declaration.verifiedAt), language)}
                 </Text>
               )}
               {declaration.selfVerified && (
@@ -182,7 +182,23 @@ export default function DeclarationDetailScreen() {
               )}
             </View>
           )}
+          <View style={styles.metaItem}>
+            <Label>{t('declare.payment.label')}</Label>
+            <Text style={styles.metaValue}>
+              {t(declaration.paymentMethod
+                ? `declare.payment.methods.${declaration.paymentMethod}`
+                : 'declare.payment.unspecified')}
+            </Text>
+          </View>
         </View>
+
+        {!!declaration.prayerTopics && (
+          <View style={{ marginTop: 16 }}>
+            <Label>{t('declare.prayer.detail')}</Label>
+            <Text style={styles.prayer}>{declaration.prayerTopics}</Text>
+            <Text style={styles.metaSub}>{t('declare.prayer.privacy')}</Text>
+          </View>
+        )}
 
         <HandDivider style={{ marginTop: 20, marginBottom: 12, width: '85%', alignSelf: 'center' }} />
         <Text style={styles.certFooter}>{t('detail.footer')}</Text>
@@ -321,6 +337,7 @@ const styles = StyleSheet.create({
   metaGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 },
   metaItem: { width: '50%' },
   metaValue: { fontFamily: fonts.sans, fontSize: 14, color: colors.ink, marginTop: 3 },
+  prayer: { fontFamily: fonts.sans, fontSize: 14, lineHeight: 21, color: colors.ink, marginTop: 3 },
   metaSub: { fontFamily: fonts.sans, fontSize: 12, color: colors.ink3, marginTop: 2 },
   certFooter: {
     textAlign: 'center',

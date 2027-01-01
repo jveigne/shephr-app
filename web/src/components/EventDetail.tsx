@@ -33,6 +33,7 @@ import {
   typeLabel,
   type EventCountKey,
 } from '../utils/events';
+import { placeDisplayName } from '../utils/countries';
 
 // ---------------------------------------------------------------------------------------------
 //  Détail d'un évènement + gestes permis par le serveur (contrat §4, boutons dérivés) :
@@ -308,7 +309,7 @@ function EventDetailBody({ event }: { event: EventResponse }) {
         </Row>
       )}
       <Row label={t('events.detail.scope')}>
-        {event.scopeName ?? '—'}
+        {event.scopeName ? placeDisplayName(event.scopeLevel, event.scopeName) : '—'}
         <span style={{ color: 'var(--ink-500)' }}> · {t(levelKey(event.scopeLevel))}</span>
       </Row>
       <Row label={t('events.form.place')}>{event.place ?? dash}</Row>

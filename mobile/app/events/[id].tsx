@@ -63,6 +63,7 @@ import {
 import { confirmDialog, notify } from '@/utils/dialogs';
 import { goBack } from '@/utils/navigation';
 import { eventFailureReason } from '@/components/EventQueueBlocks';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * Plan 14/10 (§6.3, lot E7) — DÉTAIL D'UN ÉVÈNEMENT et gestes permis par le serveur (contrat §4,
@@ -374,7 +375,7 @@ export default function EventDetailScreen() {
         <Row label={t('events.detail.date')} value={fmtEventDates(event, t)} />
         <Row
           label={t('events.detail.scope')}
-          value={`${event.scopeName ?? '—'} · ${t(`events.levels.${event.scopeLevel}`)}`}
+          value={`${event.scopeName ? nodeDisplayName(event.scopeLevel, event.scopeName, language) : '—'} · ${t(`events.levels.${event.scopeLevel}`)}`}
         />
         <Row label={t('events.declare.place')} value={event.place} />
         <Row label={t('events.declare.participants')} value={event.participants} />

@@ -62,6 +62,7 @@ import {
   useLeadOfflineLine,
   useLeadResource,
 } from '@/services/offline/leadCache';
+import { countryDisplayName } from '@/utils/countries';
 
 /** Regroupement d'assemblées par ville (localityName) — clé stable même sans localityId. */
 interface CityUnitsGroup {
@@ -130,7 +131,7 @@ export default function GoalAggregatesScreen({
   /** Nations portées (coordinateur) ; vide sinon. */
   countryIds: string[];
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { me } = useAuth();
   // `GET /goals/me/units` est réservé aux sous-coordinateurs côté backend
   // (`requireSubCoordinatorLeader`, superAdmin exclu) : ne pas l'appeler pour un COORDINATEUR,
@@ -184,7 +185,8 @@ export default function GoalAggregatesScreen({
         list.push({ level: 'cities', entityId: id, title: name ? t('goalsAgg.myCityNamed', { name }) : t('goalsAgg.myCity') });
       }
       for (const id of countryIds) {
-        const name = countries?.find((c) => c.id === id)?.name;
+        const country = countries?.find((c) => c.id === id);
+        const name = country && countryDisplayName(country, language);
         list.push({ level: 'countries', entityId: id, title: name ? t('goalsAgg.myCountryNamed', { name }) : t('goalsAgg.myCountry') });
       }
       // Aucun nœud porté (DIRIGEANT_UNITE, ou dirigeant dont la visibilité ne vient que de son
@@ -195,7 +197,7 @@ export default function GoalAggregatesScreen({
       return list;
     // Les listes d'ids sont recréées à chaque rendu : leurs clés jointes suffisent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoneKey, cityKey, countryKey, zones, localities, countries, t]);
+  }, [zoneKey, cityKey, countryKey, zones, localities, countries, t, language]);
 
   // Chaque section se revalide elle-même au focus (local d'abord) ; le tirer-pour-rafraîchir les remonte (`refreshKey`).
   const onRefresh = async () => {
@@ -673,7 +675,7 @@ function CityStatusBadge({ submitted, total }: { submitted: number; total: numbe
 
 /** Lot V1 — cumuls d'une Nation détaillés PAR RÉGION (la vue Coordinateur s'arrête à la Région). */
 function RegionsSummaryBlock({ nationId, year, goal }: { nationId: string; year: number; goal: ActiveGoal }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const res = useLeadResource<Awaited<ReturnType<typeof getRegionsSummary>>>(
     leadGoalsRegions(nationId, year),
     ({ timeout }) => getRegionsSummary(nationId, year, { timeout }),
@@ -700,7 +702,7 @@ function RegionsSummaryBlock({ nationId, year, goal }: { nationId: string; year:
   return (
     <Card variant="paper2" style={styles.listCard}>
       <Label style={{ marginBottom: 8 }}>
-        {heading}{data.nationName ? ` — ${data.nationName}` : ''}
+        {heading}{data.nationName ? ` — ${countryDisplayName({ name: data.nationName }, language)}` : ''}
       </Label>
       {!!offlineLine && <Text style={styles.savedAt}>{offlineLine}</Text>}
       {data.regions.map((r) => (

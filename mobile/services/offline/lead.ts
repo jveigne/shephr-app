@@ -22,7 +22,7 @@ import {
   type AggregateLevelPath,
 } from '@/services/goalsApi';
 import { listCountries, listLocalities, listUnits, listZones } from '@/services/adminApi';
-import { getSummary } from '@/services/statsApi';
+import { getMySummary } from '@/services/statsApi';
 import { fetchCityParts, type CityParts } from '@/utils/cityFollowUp';
 import { registerDownloadTask } from '@/services/offline/orchestrator';
 import { listOwnedResources, readOwned, removeOwned, writeOwned } from '@/services/offline/ownedStore';
@@ -180,9 +180,11 @@ registerDownloadTask({
       await fetchInto(owner, LEAD_ORG_UNASSIGNED, () => fetchUnassignedUnits(cfg));
     }
 
-    // 17 : résumé des dons de l'accueil.
+    // 17 : résumé de MES dons, pour l'accueil (RG-RHO-09).
     if (modules.includes('DONATIONS') && (attached || isTreasurerRole(me))) {
-      await fetchInto(owner, LEAD_HOME_DONATIONS, () => getSummary(undefined, undefined, cfg));
+      await fetchInto(owner, LEAD_HOME_DONATIONS, () => getMySummary(cfg));
+      // JP 30/12 : ancien résumé, qui portait pour un trésorier le total de tout son périmètre.
+      await removeOwned(owner, 'lead.home.donations');
     }
   },
 });

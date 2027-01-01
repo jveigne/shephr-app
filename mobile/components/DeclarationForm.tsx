@@ -5,11 +5,12 @@ import Card from '@/components/Card';
 import Label from '@/components/Label';
 import Field from '@/components/Field';
 import Button from '@/components/Button';
+import PaymentMethodPicker from '@/components/PaymentMethodPicker';
 import { colors, fonts, radii } from '@/theme';
 import { useDonationCategories } from '@/hooks/useDonationCategories';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { fmtAmount, fmtDateLong, parseLocalDate } from '@/utils/format';
-import type { DeclarationLineRequest } from '@/services/donationApi';
+import type { DeclarationLineRequest, PaymentMethod } from '@/services/donationApi';
 
 /**
  * Lot T7 (décision J-1, JP 14/09) — SAISIE D'UNE DÉCLARATION MULTI-RUBRIQUES.
@@ -34,8 +35,8 @@ import type { DeclarationLineRequest } from '@/services/donationApi';
  * la ligne. Un versement est fait en une monnaie ; mélanger deux devises dans un total le rendrait
  * faux, et aucun trésorier ne saurait quoi rapprocher.
  *
- * <p>AUCUN champ bancaire, aucun moyen de versement, aucune référence (décision D0-10) : le module
- * est 100 % déclaratif. Ne pas réintroduire de « Moyen » ni de « Référence » ici.
+ * <p>Mode de paiement et sujets de prière (JP 30/12, retour de Rhoda — remplace D0-10 pour le « Moyen ») : deux
+ * informations facultatives sur un don DÉJÀ REMIS. Toujours aucun champ bancaire, aucune référence, aucun encaissement.
  *
  * <p>Partagé par `app/declare.tsx` (création) et `app/donation/edit/[id].tsx` (correction) — les
  * deux écrans saisissent exactement la même chose, et une correction ne doit pas offrir moins que
@@ -164,7 +165,17 @@ interface Props {
   onCurrencyChange: (c: string) => void;
   lines: DraftLine[];
   onLinesChange: (lines: DraftLine[]) => void;
+  paymentMethod: PaymentMethod | null;
+  onPaymentMethodChange: (m: PaymentMethod | null) => void;
+  paymentHint?: string;
+  notePlaceholder?: string;
+  /** Sans ce couple, pas de sujets de prière : don d'un invité, ou correction par un autre que l'auteur (RG-RHO-06). */
+  prayerTopics?: string;
+  onPrayerTopicsChange?: (v: string) => void;
 }
+
+/** Longueur acceptée par le serveur. */
+const PRAYER_MAX = 2000;
 
 export default function DeclarationForm({
   date,
@@ -173,8 +184,14 @@ export default function DeclarationForm({
   onCurrencyChange,
   lines,
   onLinesChange,
+  paymentMethod,
+  onPaymentMethodChange,
+  paymentHint,
+  notePlaceholder,
+  prayerTopics,
+  onPrayerTopicsChange,
 }: Props) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { categories, loading: catsLoading, labelOf, metaOf } = useDonationCategories();
   const [pickingDate, setPickingDate] = useState(false);
 
@@ -222,7 +239,7 @@ export default function DeclarationForm({
         <Label style={{ marginBottom: 8 }}>{t('declare.date')}</Label>
         <Card onPress={() => setPickingDate(true)} style={styles.dateRow}>
           <Ionicons name="calendar-outline" size={20} color={colors.mossSoft} />
-          <Text style={styles.dateText}>{fmtDateLong(date)}</Text>
+          <Text style={styles.dateText}>{fmtDateLong(date, language)}</Text>
           {isToday(date) && <Text style={styles.dateChip}>{t('common.today')}</Text>}
           <Ionicons name="chevron-down" size={16} color={colors.ink3} />
         </Card>
@@ -272,7 +289,7 @@ export default function DeclarationForm({
                   <Field
                     value={line.note}
                     onChangeText={(v) => patchLine(line.key, { note: v })}
-                    placeholder={t('declare.notePlaceholder')}
+                    placeholder={notePlaceholder ?? t('declare.notePlaceholder')}
                     style={styles.lineNote}
                   />
                 )}
@@ -282,6 +299,25 @@ export default function DeclarationForm({
         </View>
 
       </View>
+
+      <PaymentMethodPicker value={paymentMethod} onChange={onPaymentMethodChange} hint={paymentHint} />
+
+      {onPrayerTopicsChange && (
+        <View style={{ marginTop: 22 }}>
+          <Label style={{ marginBottom: 8 }}>{t('declare.prayer.label')}</Label>
+          <Field
+            value={prayerTopics ?? ''}
+            onChangeText={onPrayerTopicsChange}
+            placeholder={t('declare.prayer.placeholder')}
+            accessibilityLabel={t('declare.prayer.label')}
+            multiline
+            maxLength={PRAYER_MAX}
+            textAlignVertical="top"
+            style={styles.prayer}
+          />
+          <Text style={styles.prayerPrivacy}>{t('declare.prayer.privacy')}</Text>
+        </View>
+      )}
 
       <DatePickerModal
         visible={pickingDate}
@@ -542,6 +578,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   lineAmountOn: { color: colors.ink, fontSize: 21 },
+  prayer: { minHeight: 110, maxHeight: 200, lineHeight: 22 },
+  prayerPrivacy: { fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, color: colors.ink3, marginTop: 6 },
   lineNote: { marginTop: 8, paddingVertical: 8, fontSize: 13 },
   pickerBackdrop: {
     flex: 1,

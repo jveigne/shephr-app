@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { goBack } from '@/utils/navigation';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
@@ -11,17 +11,21 @@ import Button from '@/components/Button';
 import HandDivider from '@/components/HandDivider';
 import ErrorBanner from '@/components/ErrorBanner';
 import DeclarationStatusPill from '@/components/DeclarationStatusPill';
+import GuestBadge from '@/components/GuestBadge';
 import { colors, fonts, radii } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useDonationCategories } from '@/hooks/useDonationCategories';
+import { withdrawGuestGiftAid } from '@/services/giftAidApi';
 import {
+  deleteDeclaration,
   getDeclaration,
   unverifyDeclaration,
   verifyDeclaration,
   type DeclarationResponse,
 } from '@/services/donationApi';
 import { confirmDialog, notify } from '@/utils/dialogs';
+import { declarationErrorMessage } from '@/utils/donationErrors';
 import { fmtAmount, fmtDateLong, parseLocalDate } from '@/utils/format';
 
 /**
@@ -36,10 +40,13 @@ import { fmtAmount, fmtDateLong, parseLocalDate } from '@/utils/format';
  * <p>Le trésorier <b>lit</b> : il ne corrige jamais la déclaration d'un membre (lot T2,
  * `isDonationAdmin` ne conserve que `superAdmin`). La seule écriture offerte est la transition de
  * statut, et sa réciproque — dévalider — réservée au rattrapage d'une erreur du trésorier.
+ *
+ * <p>Exception (JP 30/12, RG-RHO-12) : le don d'un INVITÉ, sans compte, que le trésorier a enregistré lui-même. Il le
+ * corrige ou le supprime ici, une fois dévalidé.
  */
 export default function TreasuryDeclarationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { me } = useAuth();
   const { labelOf, metaOf } = useDonationCategories();
 
@@ -50,7 +57,6 @@ export default function TreasuryDeclarationScreen() {
 
   const load = useCallback(async () => {
     if (!id) return;
-    setLoading(true);
     setFailed(false);
     try {
       setDeclaration(await getDeclaration(id));
@@ -62,15 +68,18 @@ export default function TreasuryDeclarationScreen() {
     }
   }, [id]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // Relu au focus : on revient peut-être de la correction d'un don d'invité.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   const onVerify = async () => {
     if (!declaration) return;
     const ok = await confirmDialog(
       t('treasury.verifyConfirmTitle'),
-      t('treasury.verifyConfirmBody'),
+      t(declaration.guest ? 'guestGift.verifyBody' : 'treasury.verifyConfirmBody'),
       t('treasury.verify'),
     );
     if (!ok) return;
@@ -90,7 +99,7 @@ export default function TreasuryDeclarationScreen() {
     if (!declaration) return;
     const ok = await confirmDialog(
       t('treasury.unverifyConfirmTitle'),
-      t('treasury.unverifyConfirmBody'),
+      t(declaration.guest ? 'guestGift.unverifyBody' : 'treasury.unverifyConfirmBody'),
       t('treasury.unverify'),
       true,
     );
@@ -100,6 +109,39 @@ export default function TreasuryDeclarationScreen() {
       setDeclaration(await unverifyDeclaration(declaration.id));
     } catch (e: any) {
       notify(t('common.appName'), e?.response?.data?.message ?? t('treasury.verifyFailed'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onDelete = async () => {
+    if (!declaration) return;
+    const ok = await confirmDialog(
+      t('common.appName'), t('guestGift.deleteConfirm'), t('common.delete'), true,
+    );
+    if (!ok) return;
+    setSaving(true);
+    try {
+      await deleteDeclaration(declaration.id);
+      goBack();
+    } catch (e: any) {
+      notify(t('common.appName'), declarationErrorMessage(e, t, t('errors.deleteFailed')));
+      setSaving(false);
+    }
+  };
+
+  const onRemoveGiftAid = async () => {
+    if (!declaration) return;
+    const ok = await confirmDialog(
+      t('guestGift.removeGiftAid'), t('guestGift.removeGiftAidBody'), t('guestGift.removeConfirm'), true,
+    );
+    if (!ok) return;
+    setSaving(true);
+    try {
+      await withdrawGuestGiftAid(declaration.id);
+      await load();
+    } catch (e: any) {
+      notify(t('common.appName'), declarationErrorMessage(e, t, t('errors.updateFailed')));
     } finally {
       setSaving(false);
     }
@@ -125,6 +167,7 @@ export default function TreasuryDeclarationScreen() {
   }
 
   const verified = declaration.status === 'VERIFIE';
+  const giftAid = declaration.giftAid;
   const isOwnDeclaration = !!me && me.id === declaration.userId;
 
   return (
@@ -138,8 +181,9 @@ export default function TreasuryDeclarationScreen() {
       </View>
 
       <Text style={styles.title}>{declaration.userFullName}</Text>
+      {declaration.guest && <GuestBadge />}
       <Text style={styles.subtitle}>
-        {fmtDateLong(parseLocalDate(declaration.donationDate))}
+        {fmtDateLong(parseLocalDate(declaration.donationDate), language)}
         {declaration.unitName ? ` · ${declaration.unitName}` : ''}
       </Text>
 
@@ -185,6 +229,33 @@ export default function TreasuryDeclarationScreen() {
         </View>
       </Card>
 
+      <Card style={styles.linesCard}>
+        <Label style={{ color: colors.mossSoft }}>{t('declare.payment.label')}</Label>
+        <Text style={styles.infoText}>
+          {t(declaration.paymentMethod
+            ? `declare.payment.methods.${declaration.paymentMethod}`
+            : 'declare.payment.unspecified')}
+        </Text>
+        {declaration.guest && !!declaration.recordedByName && (
+          <Text style={styles.totalHint}>{t('guestGift.recordedBy', { name: declaration.recordedByName })}</Text>
+        )}
+        {!!giftAid && (
+          <Text style={styles.totalHint}>
+            {giftAid.cancelledAt
+              ? t('guestGift.giftAidOff', { date: fmtDateLong(new Date(giftAid.cancelledAt), language) })
+              : t('guestGift.giftAidOn', { date: fmtDateLong(new Date(giftAid.acceptedAt), language) })}
+          </Text>
+        )}
+      </Card>
+
+      {/* CONFIDENTIEL (JP 30/12, RG-RHO-05) : le serveur ne le remplit que pour l'auteur ou le trésorier de l'assemblée. */}
+      {!!declaration.prayerTopics && (
+        <Card style={styles.linesCard}>
+          <Label style={{ color: colors.mossSoft }}>{t('treasury.prayerConfidential')}</Label>
+          <Text style={styles.infoText}>{declaration.prayerTopics}</Text>
+        </Card>
+      )}
+
       {/* Bandeau « auto-validée » : `selfVerified` est servi par le backend, jamais déduit en
           comparant deux identifiants. J-1 autorise l'auto-validation — à condition qu'elle se
           VOIE, ici comme dans les exports du lot T9. */}
@@ -193,7 +264,7 @@ export default function TreasuryDeclarationScreen() {
           <Ionicons name="information-circle-outline" size={18} color={colors.earthDeep} />
           <View style={{ flex: 1 }}>
             <Text style={styles.selfTitle}>{t('treasury.selfVerifiedTitle')}</Text>
-            <Text style={styles.selfText}>{t('treasury.selfVerifiedHint')}</Text>
+            <Text style={styles.selfText}>{t(declaration.guest ? 'guestGift.selfVerifiedHint' : 'treasury.selfVerifiedHint')}</Text>
           </View>
         </View>
       )}
@@ -205,7 +276,7 @@ export default function TreasuryDeclarationScreen() {
             {t('treasury.verifiedBy', {
               name: declaration.verifiedByName ?? '—',
               date: declaration.verifiedAt
-                ? fmtDateLong(new Date(declaration.verifiedAt))
+                ? fmtDateLong(new Date(declaration.verifiedAt), language)
                 : '—',
             })}
           </Text>
@@ -216,7 +287,7 @@ export default function TreasuryDeclarationScreen() {
         <>
           <View style={styles.hintBox}>
             <Ionicons name="alert-circle-outline" size={15} color={colors.mossSoft} />
-            <Text style={styles.hintText}>{t('treasury.mismatchHint')}</Text>
+            <Text style={styles.hintText}>{t(declaration.guest ? 'guestGift.editableHint' : 'treasury.mismatchHint')}</Text>
           </View>
           {isOwnDeclaration && (
             <Text style={styles.selfAhead}>{t('treasury.selfVerifyAhead')}</Text>
@@ -229,6 +300,24 @@ export default function TreasuryDeclarationScreen() {
             style={{ marginTop: 14 }}
             iconLeft={<Ionicons name="checkmark" size={18} color={colors.white} />}
           />
+          {declaration.guest && declaration.editable && (
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <Button
+                label={t('common.edit')}
+                variant="ghost"
+                disabled={saving}
+                style={{ flex: 1 }}
+                onPress={() => router.push(`/donation/edit/${declaration.id}`)}
+              />
+              <Button
+                label={t('common.delete')}
+                variant="danger"
+                disabled={saving}
+                style={{ flex: 1 }}
+                onPress={() => void onDelete()}
+              />
+            </View>
+          )}
         </>
       )}
 
@@ -240,6 +329,17 @@ export default function TreasuryDeclarationScreen() {
           loading={saving}
           fullWidth
           style={{ marginTop: 16 }}
+        />
+      )}
+
+      {!!giftAid && !giftAid.cancelledAt && (
+        <Button
+          label={t('guestGift.removeGiftAid')}
+          variant="danger"
+          onPress={() => void onRemoveGiftAid()}
+          disabled={saving}
+          fullWidth
+          style={{ marginTop: 12 }}
         />
       )}
     </ScreenShell>
@@ -273,6 +373,7 @@ const styles = StyleSheet.create({
   subtitle: { fontFamily: fonts.sans, fontSize: 12.5, color: colors.ink3, marginTop: 4 },
   totalCard: { paddingHorizontal: 18, paddingVertical: 18, marginTop: 16 },
   totalHint: { fontFamily: fonts.sans, fontSize: 11.5, color: colors.ink3, marginTop: 6 },
+  infoText: { fontFamily: fonts.sans, fontSize: 14, lineHeight: 21, color: colors.ink, marginTop: 6 },
   linesCard: { paddingHorizontal: 18, paddingVertical: 18, marginTop: 12 },
   lineRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   lineIcon: {

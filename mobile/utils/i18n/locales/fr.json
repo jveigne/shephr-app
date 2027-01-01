@@ -62,7 +62,15 @@
       "DECLARATION_SINGLE_CURRENCY": "Une déclaration ne porte qu’une seule devise.",
       "INVALID_DECLARATION": "Une déclaration comporte au moins une rubrique — pour renoncer, supprimez-la.",
       "INVALID_CURRENCY": "Devise inconnue.",
-      "USER_NO_UNIT": "Votre compte n'est rattaché à aucune assemblée : vous ne pouvez rien déclarer."
+      "USER_NO_UNIT": "Votre compte n'est rattaché à aucune assemblée : vous ne pouvez rien déclarer.",
+      "INVALID_PAYMENT_METHOD": "Ce mode de paiement n'est pas reconnu.",
+      "GUEST_NAME_REQUIRED": "Indiquez le nom de l'invité.",
+      "GIFT_AID_NOT_AVAILABLE": "Le Gift Aid n'est pas disponible pour cette assemblée.",
+      "GIFT_AID_CONSENT_REQUIRED": "Cochez la case pour confirmer la déclaration Gift Aid.",
+      "GIFT_AID_TEXT_OUTDATED": "Le texte a changé. Relisez-le avant de confirmer.",
+      "GIFT_AID_FIELDS_REQUIRED": "Renseignez le prénom, le nom, l'adresse et le code postal.",
+      "GIFT_AID_POSTCODE_INVALID": "Saisissez un code postal britannique valide, par exemple SW1A 1AA.",
+      "GIFT_AID_COUNTRY_REQUIRED": "Choisissez un pays."
     }
   },
   "categories": {
@@ -266,7 +274,25 @@
     "totalComputed": "Le total se calcule à partir des rubriques ci-dessous.",
     "singleCurrency": "Une seule devise par déclaration.",
     "breakdown": "Ventilation par rubrique",
-    "needsOneLine": "Saisissez au moins un montant."
+    "needsOneLine": "Saisissez au moins un montant.",
+    "scripture": "Apportez à la maison du trésor toutes les dîmes,\nAfin qu'il y ait de la nourriture dans ma maison ;\nMettez-moi de la sorte à l'épreuve,\nDit l'Éternel des armées.\nEt vous verrez si je n'ouvre pas pour vous les écluses des cieux,\nSi je ne répands pas sur vous la bénédiction en abondance.",
+    "scriptureRef": "Malachie 3:10 (Louis Segond, 1910)",
+    "payment": {
+      "label": "Mode de paiement",
+      "hint": "Comment avez-vous remis ce don ?",
+      "methods": {
+        "CASH": "Espèces",
+        "CHEQUE": "Chèque",
+        "BANK_TRANSFER": "Virement bancaire"
+      },
+      "unspecified": "Non précisé"
+    },
+    "prayer": {
+      "label": "Sujets de prière (facultatif)",
+      "placeholder": "Écrivez ici ce pour quoi vous aimeriez que l'on prie.",
+      "privacy": "Visible par vous et votre trésorier uniquement.",
+      "detail": "Sujets de prière"
+    }
   },
   "history": {
     "title": "Mes dons",
@@ -331,7 +357,8 @@
   "leader": {
     "title": "Mon périmètre",
     "structure": "Créer une assemblée",
-    "overview": "Vue d'ensemble pour {{month}} · {{count}} assemblées",
+    "overview_one": "Vue d'ensemble pour {{month}} · {{count}} assemblée",
+    "overview_other": "Vue d'ensemble pour {{month}} · {{count}} assemblées",
     "yourDonations": "Vos dons ce mois",
     "detail": "Détail →",
     "receivedMonth": "Reçu ce mois",
@@ -341,7 +368,8 @@
     "thisMonthShort": "ce mois",
     "noDataPeriod": "Aucune donnée pour la période.",
     "myUnits": "Mes assemblées",
-    "unitsCount": "{{count}} assemblées",
+    "unitsCount_one": "{{count}} assemblée",
+    "unitsCount_other": "{{count}} assemblées",
     "stats": "Statistiques",
     "center": "Centre",
     "assembly": "Assemblée",
@@ -437,7 +465,8 @@
     "selfVerifiedTitle": "Auto-validée",
     "selfVerifiedHint": "Le validateur est aussi le donateur.",
     "verifiedBy": "Validée par {{name}} le {{date}}.",
-    "notFound": "Déclaration introuvable, ou hors de votre périmètre de trésorerie."
+    "notFound": "Déclaration introuvable, ou hors de votre périmètre de trésorerie.",
+    "prayerConfidential": "Sujets de prière — confidentiel"
   },
   "goals": {
     "title": "Objectifs",
@@ -1178,27 +1207,6 @@
     "deleteConfirm": "Supprimer cette déclaration ? Les lignes qu'elle porte seront retirées avec elle.",
     "editableHint": "Vous pouvez corriger ou supprimer cette déclaration tant que le trésorier ne l'a pas vérifiée.",
     "lockedHint": "Cette déclaration a été vérifiée par le trésorier : elle ne peut plus être modifiée. Contactez-le si une correction est nécessaire."
-  },
-  "donationReminder": {
-    "title": "Relancer",
-    "subtitle": "Écrire d'un seul geste aux personnes de votre périmètre qui n'ont rien déclaré sur la période. Celles qui ont déjà déclaré ne sont jamais relancées.",
-    "scope": "Périmètre",
-    "scopeHint_one": "{{scope}} — {{count}} assemblée",
-    "scopeHint_other": "{{scope}} — {{count}} assemblées",
-    "message": "Message (facultatif)",
-    "messagePlaceholder": "Laissez vide pour le message par défaut.",
-    "send": "Relancer",
-    "confirmTitle": "Relancer ce périmètre ?",
-    "confirmBody": "Les personnes de {{scope}} n'ayant rien déclaré sur la période recevront un rappel à leur prochaine ouverture de l'application.",
-    "loadError": "Impossible de charger vos périmètres de relance.",
-    "sendError": "La relance n'a pas pu être envoyée.",
-    "resultSent_one": "{{count}} personne relancée",
-    "resultSent_other": "{{count}} personnes relancées",
-    "resultSkipped_one": "{{count}} déjà relancée depuis moins de 24 h",
-    "resultSkipped_other": "{{count}} déjà relancées depuis moins de 24 h",
-    "resultDeclared_one": "{{count}} avait déjà déclaré",
-    "resultDeclared_other": "{{count}} avaient déjà déclaré",
-    "resultPeriod": "Période observée : du {{from}} au {{to}}."
   },
   "push": {
     "title": "Notifications",
@@ -2607,5 +2615,67 @@
       "inactive": "Cette assemblée est arrêtée depuis le {{date}} : une saisie datée après ce jour n'est pas acceptée. Elle reste sur ce téléphone ; corrigez la date si elle est fausse.",
       "editDate": "Modifier la date"
     }
+  },
+  "giftAid": {
+    "title": "Déclaration Gift Aid",
+    "personTitle": "Civilité (facultatif)",
+    "firstName": "Prénom",
+    "lastName": "Nom de famille",
+    "address": "Première ligne de votre adresse personnelle",
+    "addressHint": "Numéro et rue, ou appartement",
+    "postcode": "Code postal",
+    "privacy": "Ces informations servent uniquement à la réclamation du Gift Aid. Elles sont visibles par vous et votre trésorier.",
+    "translationNote": "Traduction fournie pour vous aider. Le texte anglais fait foi.",
+    "showEnglish": "Voir le texte anglais",
+    "hideEnglish": "Masquer le texte anglais",
+    "confirm": "Confirmer",
+    "notNow": "Pas maintenant",
+    "refusedHint": "Votre don peut être enregistré sans Gift Aid.",
+    "saved": "Déclaration Gift Aid enregistrée.",
+    "add": "Ajouter le Gift Aid",
+    "activeSince": "Gift Aid actif depuis le {{date}}",
+    "charity": "Organisme : {{name}}",
+    "update": "Modifier mon nom ou mon adresse",
+    "withdraw": "Retirer ma déclaration Gift Aid",
+    "withdrawBody": "Vos prochains dons ne seront plus couverts. Vos dons déjà faits restent couverts.",
+    "withdrawConfirm": "Retirer",
+    "withdrawKeep": "Garder",
+    "withdrawn": "Votre déclaration Gift Aid est retirée.",
+    "close": "Fermer",
+    "exportButton": "Export Gift Aid (CSV)",
+    "exportHint": "Dons vérifiés en livres sterling, couverts par une déclaration. À recopier dans le tableur officiel HMRC.",
+    "exportPickCountry": "Pour quel pays ?"
+  },
+  "guestGift": {
+    "title": "Enregistrer le don d'un invité",
+    "intro": "Pour une personne sans compte, dont vous avez déjà reçu le don.",
+    "unit": "Assemblée",
+    "name": "Nom de l'invité",
+    "note": "Note (facultatif)",
+    "giftAid": "L'invité souhaite faire une déclaration Gift Aid",
+    "methodDevice": "L'invité lit et coche lui-même sur cet appareil",
+    "methodPaper": "L'invité a signé un formulaire papier",
+    "paperKeep": "Conservez l'original : c'est la preuve demandée par HMRC.",
+    "paperConfirm": "Je confirme avoir le formulaire signé de l'invité.",
+    "address": "Première ligne de l'adresse personnelle de l'invité",
+    "pickUnit": "Choisissez l'assemblée.",
+    "noUnits": "Aucune assemblée dans votre périmètre de trésorerie.",
+    "paymentHint": "Comment l'invité a-t-il remis ce don ?",
+    "submit": "Enregistrer le don",
+    "saved": "Don de l'invité enregistré et vérifié.",
+    "badge": "Invité",
+    "recordedBy": "Enregistré par {{name}}",
+    "checkList": "Vérifiez la liste des dons avant de recommencer.",
+    "giftAidOn": "Déclaration Gift Aid du {{date}}",
+    "giftAidOff": "Gift Aid retiré le {{date}}",
+    "removeGiftAid": "Retirer le Gift Aid de ce don",
+    "removeGiftAidBody": "Ce don ne sera plus couvert. À faire seulement à la demande de l'invité.",
+    "removeConfirm": "Retirer",
+    "deleteConfirm": "Supprimer ce don ? Sa déclaration Gift Aid éventuelle sera supprimée avec lui.",
+    "verifyBody": "Vous confirmez avoir reçu ce don. Pour le corriger ensuite, il faudra le dévalider.",
+    "unverifyBody": "Vous pourrez alors corriger ou supprimer ce don.",
+    "editableHint": "Vous pouvez corriger ou supprimer ce don tant qu'il n'est pas vérifié.",
+    "selfVerifiedHint": "Le trésorier qui a enregistré ce don l'a aussi vérifié.",
+    "editTitle": "Modifier le don de l'invité"
   }
 }

@@ -6,6 +6,7 @@ import Label from '@/components/Label';
 import { EventFigures, EventPill, EventPreacherLine, eventMetaLine, eventRowStyles } from '@/components/EventRow';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
+import { nodeDisplayName } from '@/utils/countries';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useOutbox, type OutboxItem, type SendFailure } from '@/services/offline/outbox';
 import { runSync, useSyncRunState } from '@/services/offline/orchestrator';
@@ -125,9 +126,11 @@ function CreateRow({
   queued?: OutboxItem;
   onRemove: () => void;
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const r = item.request;
   const rejected = item.rejected;
+  const scopeName = item.scopeName
+    && nodeDisplayName(item.scopeLevel ?? r.scopeLevel ?? '', item.scopeName, language);
   // JP 29/12 (contrat 29_12_2026/02 §10.2) : assemblée arrêtée à cette date → la date se corrige ici.
   const closed = !!closedOn(rejected);
   const [dateOpen, setDateOpen] = useState(false);
@@ -146,7 +149,7 @@ function CreateRow({
           <EventPill tone={colors.earthDeep} icon="cloud-upload-outline" text={t('offline.events.pending')} />
         )}
       </View>
-      <Text style={styles.rowMeta}>{eventMetaLine(fmtIsoDay(r.eventDate, t), r.place, item.scopeName)}</Text>
+      <Text style={styles.rowMeta}>{eventMetaLine(fmtIsoDay(r.eventDate, t), r.place, scopeName)}</Text>
       {/* D-EVT-16 (JP 14/10) : `preacher` n'est envoyé que pour un type évangélique. */}
       <EventPreacherLine preacher={r.preacher} />
       {/* D-EVT-15 / D-EVT-17 (JP 14/10) : compteurs évangéliques seulement si le type l'était à la saisie. */}

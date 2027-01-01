@@ -51,7 +51,8 @@ export const LEAD_ORG_UNITS = 'lead.org.units';
 export const LEAD_ORG_UNASSIGNED = 'lead.org.unassigned';
 export const LEAD_MEMBERS_CONTEXT = 'lead.members.context';
 export const LEAD_HOME_CITIES = 'lead.home.cities';
-export const LEAD_HOME_DONATIONS = 'lead.home.donations';
+/** Mes dons seuls (JP 30/12) ; clé changée pour ne plus relire l'ancien total de périmètre d'un trésorier. */
+export const LEAD_HOME_DONATIONS = 'lead.home.donations.mine';
 export const LEAD_LOCKS = 'lead.locks';
 
 /** Ressource neutre d'un hook désactivé (jamais lue ni écrite). */

@@ -16,6 +16,7 @@ import {
   approveJoinRequest, cancelJoinRequest, listMyJoinRequests, listPendingJoinRequests,
   mayReviewJoinRequests, rejectJoinRequest, reviewableJoinRequests, type JoinRequestResponse,
 } from '../services/joinRequestsApi';
+import { placeDisplayName } from '../utils/countries';
 
 // RDG 25/07 : nation, région et ville se créent DIRECTEMENT (SECRETARIAT / back-office) — une
 // demande ne porte plus que sur une ASSEMBLÉE rattachée à une ville EXISTANTE. Le SECRETARIAT
@@ -238,7 +239,7 @@ export function RequestsPage() {
 
   const parentCell = (r: StructureRequestResponse) => (
     <span style={{ color: 'var(--ink-600)' }}>
-      {r.parentName ?? '—'}
+      {r.parentName ? placeDisplayName(r.type === 'REGION' ? 'COUNTRY' : '', r.parentName, i18n.language) : '—'}
       {r.parentPending && (
         <span style={{ marginLeft: 6 }}>
           <Badge tone="warn">{t('requests.parentPendingBadge')}</Badge>

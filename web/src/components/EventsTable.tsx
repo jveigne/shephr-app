@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Badge, Pagination, Table, type Column } from './ui';
 import { Icon } from './Icon';
 import { listEvents, type EventListParams, type EventResponse, type Page } from '../services/eventsApi';
+import { placeDisplayName } from '../utils/countries';
 import {
   EVENT_KEYS,
   countKeysFor,
@@ -96,7 +97,7 @@ export function EventsTable({
     },
     // L'auteur garde ses évènements après un changement d'assemblée : le rattachement reste utile.
     ...(withScope
-      ? [{ label: t('events.col.scope'), render: (e: EventResponse) => <span>{e.scopeName ?? '—'}</span> }]
+      ? [{ label: t('events.col.scope'), render: (e: EventResponse) => <span>{e.scopeName ? placeDisplayName(e.scopeLevel, e.scopeName) : '—'}</span> }]
       : []),
     { label: t('events.col.place'), render: (e) => (e.place ? <span>{e.place}</span> : dash) },
     {

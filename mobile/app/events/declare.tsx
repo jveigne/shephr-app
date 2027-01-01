@@ -34,6 +34,7 @@ import { toLocalDate } from '@/utils/format';
 import { counterDraft, filledCounters, filledPreacher, guestsExceedParticipants } from '@/utils/events';
 import { notify } from '@/utils/dialogs';
 import { goBack } from '@/utils/navigation';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * Plan 14/10 (§6.3, lot E6) — DÉCLARER UNE ACTION D'ÉVANGÉLISATION (spec Recensement §4.2).
@@ -82,7 +83,7 @@ function openMyActions(isLeader: boolean, from: 'header' | 'success') {
 
 export default function DeclareEventScreen() {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { me, hasEvents, isLeader } = useAuth();
   const userId = me?.id ?? null;
   // RG-06 : sans l'abonnement EVENTS, aucune route du module n'est appelée.
@@ -121,9 +122,9 @@ export default function DeclareEventScreen() {
     () =>
       (scopes?.scopes ?? []).map((s) => ({
         id: scopeKey(s),
-        name: `${t(`events.levels.${s.level}`)} · ${s.name}`,
+        name: `${t(`events.levels.${s.level}`)} · ${nodeDisplayName(s.level, s.name, language)}`,
       })),
-    [scopes, t],
+    [scopes, t, language],
   );
   const pickedOption = target ? scopeOptions.find((o) => o.id === scopeKey(target)) ?? null : null;
 
@@ -179,9 +180,10 @@ export default function DeclareEventScreen() {
         typeName: selectedType.name,
         typeNameEn: selectedType.nameEn,
         scopeName,
+        scopeLevel: target.level,
         evangelism: selectedType.evangelism,
       });
-      if (kept) setDone({ scopeName });
+      if (kept) setDone({ scopeName: nodeDisplayName(target.level, scopeName, language) });
       // Compte en cours de changement : on le dit, la saisie reste à l'écran pour être renvoyée.
       else notify(t('common.appName'), t('errors.saveFailed'));
     } catch {
@@ -372,7 +374,7 @@ export default function DeclareEventScreen() {
           <Text style={styles.bannerText}>
             {target
               ? t('events.declare.recordedFor', {
-                  node: t(`events.scopeOf.${target.level}`, { name: target.name }),
+                  node: t(`events.scopeOf.${target.level}`, { name: nodeDisplayName(target.level, target.name, language) }),
                 })
               : t('events.declare.chooseScope')}
           </Text>

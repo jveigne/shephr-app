@@ -121,6 +121,7 @@ const STUBS = {
   'expo-file-system': { File, Directory, Paths: { document: new Directory('doc'), cache: new Directory('cache'), availableDiskSpace: 1e10 } },
   'expo-constants': { __esModule: true, default: { expoConfig: { extra: { API_URL: 'http://test.invalid' } } } },
   expo: { requireOptionalNativeModule: () => null },
+  'expo-sharing': { __esModule: true, isAvailableAsync: async () => false, shareAsync: async () => undefined },
   'react-i18next': { initReactI18next: { type: '3rdParty', init() {} } },
 };
 
@@ -158,6 +159,7 @@ function boot(server) {
     const req = {
       method: config.method,
       url: config.url,
+      params: config.params,
       token: String(config.headers.get('Authorization') ?? '').replace('Bearer ', '') || null,
       body: config.data ? JSON.parse(config.data) : null,
     };

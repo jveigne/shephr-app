@@ -29,6 +29,7 @@ import {
   typeLabel,
 } from '../utils/events';
 import { useOffersEnabled } from '../utils/offers';
+import { placeDisplayName } from '../utils/countries';
 
 // ---------------------------------------------------------------------------------------------
 //  Statistiques d'évangélisation avec descente Nation → Région → Ville → Assemblée (§6.2 du plan,
@@ -82,7 +83,8 @@ const cardTitle: CSSProperties = {
 
 /** Nom affiché d'une racine de statistiques (le ministère n'a pas de nom de nœud). */
 function statsScopeName(s: StatsScope, tr: (key: string) => string): string {
-  return s.level === 'MINISTRY' ? tr('events.stats.ministry') : s.name ?? tr(levelKey(s.level));
+  if (s.level === 'MINISTRY') return tr('events.stats.ministry');
+  return s.name ? placeDisplayName(s.level, s.name) : tr(levelKey(s.level));
 }
 
 export function EventStatsDrill({
@@ -168,10 +170,10 @@ export function EventStatsDrill({
           <span key={step.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <Icon name="chevRight" size={11} />
             {i === path.length - 1 ? (
-              <strong style={{ fontSize: 13 }}>{step.name}</strong>
+              <strong style={{ fontSize: 13 }}>{placeDisplayName(step.level, step.name)}</strong>
             ) : (
               <button type="button" style={crumbStyle} onClick={() => setPath(path.slice(0, i + 1))}>
-                {step.name}
+                {placeDisplayName(step.level, step.name)}
               </button>
             )}
           </span>
@@ -332,7 +334,7 @@ function ChildrenBlock({
             label: t('events.stats.colNode'),
             render: (c) => (
               <div>
-                <div style={{ fontWeight: 500 }}>{c.name ?? '—'}</div>
+                <div style={{ fontWeight: 500 }}>{c.name ? placeDisplayName(c.level, c.name) : '—'}</div>
                 {!homogeneous && <div style={{ color: 'var(--ink-500)', fontSize: 12 }}>{t(levelKey(c.level))}</div>}
               </div>
             ),

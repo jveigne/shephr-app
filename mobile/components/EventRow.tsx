@@ -9,6 +9,7 @@ import { counterParts, eventLabel, fmtEventDates, isEnglishLang, isToClose, type
 import type { Translate } from '@/utils/meetingReport';
 import { useNetworkStatus } from '@/services/offline/network';
 import { offlineDateParams } from '@/services/offline/syncStatus';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * Plan 14/10 (§6.3) — ligne d'évènement partagée par « Mes actions » (lot E6), l'agenda de
@@ -155,7 +156,8 @@ export function EventRow({
       </View>
       {!!event.title && <Text style={styles.rowSub}>{event.title}</Text>}
       <Text style={styles.rowMeta}>
-        {eventMetaLine(fmtEventDates(event, t), event.place, event.scopeName)}
+        {eventMetaLine(fmtEventDates(event, t), event.place,
+          event.scopeName && nodeDisplayName(event.scopeLevel, event.scopeName, language))}
       </Text>
       <EventPreacherLine preacher={event.preacher} />
       <EventFigures counters={event} />

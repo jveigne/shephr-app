@@ -11,6 +11,7 @@ import { safeDocumentNext } from '../utils/documents';
 import { fetchRequestContext, type RequestNodeOption } from '../services/structureRequestsApi';
 // Contact JExcellence — piloté depuis le back-office, même canal que la landing (JP 31/07).
 import { contactMailto, useContactSettings } from '../services/contactApi';
+import { countryDisplayName, countryOptions } from '../utils/countries';
 import {
   cancelJoinRequest,
   createJoinRequest,
@@ -381,7 +382,7 @@ function SearchFlow({
             <Picker
               value={nationId}
               onChange={(id) => { setNationId(id); setRegionId(''); setCityId(''); }}
-              options={toOptions(contextQ.data?.nations)}
+              options={countryOptions(contextQ.data?.nations ?? [])}
               placeholder={t('join.nationPlaceholder')}
             />
             <Picker
@@ -443,7 +444,7 @@ function SearchFlow({
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600, color: 'var(--ink-900, #1E1B16)' }}>{a.name}</div>
                       <div style={{ fontSize: 12.5, color: 'var(--ink-500)' }}>
-                        {[a.cityName, a.regionName, a.nationName].filter(Boolean).join(' · ')}
+                        {[a.cityName, a.regionName, countryDisplayName({ name: a.nationName })].filter(Boolean).join(' · ')}
                       </div>
                     </div>
                     {a.hasLeader && (
@@ -521,7 +522,7 @@ function SearchFlow({
                 <Picker
                   value={nationId}
                   onChange={(id) => { setNationId(id); setRegionId(''); setCityId(''); }}
-                  options={toOptions(contextQ.data?.nations)}
+                  options={countryOptions(contextQ.data?.nations ?? [])}
                   placeholder={t('join.nationPlaceholder')}
                 />
                 <Picker
@@ -620,7 +621,7 @@ function SearchFlow({
                   : t('join.confirmJoinTitle', { name: picked.name })}
               </div>
               <div className="sub">
-                {[picked.cityName, picked.regionName, picked.nationName].filter(Boolean).join(' · ')}
+                {[picked.cityName, picked.regionName, countryDisplayName({ name: picked.nationName })].filter(Boolean).join(' · ')}
               </div>
             </div>
             <div className="modal-body">

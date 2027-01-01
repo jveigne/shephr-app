@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon } from '../components/Icon';
 import { TopBar } from '../components/ui';
 import { listMinistries, type MinistryResponse } from '../services/adminApi';
+import { countryDisplayName } from '../utils/countries';
 
 /**
  * « Mon ministère » — vue LECTURE SEULE du ministère de l'utilisateur (Espace ministère).
@@ -58,7 +59,7 @@ function MinistryCard({ ministry }: { ministry: MinistryResponse }) {
         <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink-900)' }}>{ministry.name}</div>
         <div style={{ display: 'flex', gap: 18, marginTop: 6, fontSize: 13, color: 'var(--ink-500)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Icon name="globe" size={13} /> {ministry.country || '—'}
+            <Icon name="globe" size={13} /> {countryDisplayName({ name: ministry.country }) || '—'}
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Icon name="currency" size={13} /> {ministry.defaultCurrency}

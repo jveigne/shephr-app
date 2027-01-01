@@ -56,6 +56,7 @@ import {
 
 import { FEATURES } from '../config/features';
 import { goalName } from '../utils/goalName';
+import { countryDisplayName, countryOptions, sortCountries } from '../utils/countries';
 
 const errMsg = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -217,7 +218,7 @@ export function UsersPage() {
 
   const perimeterLabel = (u: AdminUserResponse, m: ModuleKind): string => {
     const cIds = countryIdsOf(u, m);
-    if (cIds?.length) return countries.filter((c) => cIds.includes(c.id)).map((c) => c.name).join(', ') || t('users.perimeterCountry');
+    if (cIds?.length) return sortCountries(countries.filter((c) => cIds.includes(c.id))).map((c) => countryDisplayName(c)).join(', ') || t('users.perimeterCountry');
     if (zoneIdOf(u, m)) return t('users.perimeterZone', { name: zoneName(zoneIdOf(u, m)) });
     // Chantier B (décision #7) : un dirigeant de VILLE n'a qu'un cityId → on affiche sa ville.
     if (cityIdOf(u, m)) {
@@ -340,7 +341,7 @@ export function UsersPage() {
               <Picker
                 value={nationId}
                 onChange={(id) => { setNationId(id); setRegionId(''); setPlaceNodeId(id); setPage(0); }}
-                options={(contextQ.data?.nations ?? []).map((n) => ({ id: n.id, label: n.name }))}
+                options={countryOptions(contextQ.data?.nations ?? [])}
                 placeholder={t('common.all')}
                 disabled={!!submittedSearch}
               />
@@ -719,7 +720,7 @@ function PerimeterFields({
       <>
         <Field label={t('users.coordinatedCountries')}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {countries.map((c) => {
+            {sortCountries(countries).map((c) => {
               const checked = countryIds.includes(c.id);
               return (
                 <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
@@ -728,7 +729,7 @@ function PerimeterFields({
                     checked={checked}
                     onChange={(e) => set({ countryIds: e.target.checked ? [...countryIds, c.id] : countryIds.filter((x) => x !== c.id) })}
                   />
-                  {c.name} ({c.code})
+                  {countryDisplayName(c)} ({c.code})
                 </label>
               );
             })}
@@ -1117,7 +1118,7 @@ function EditModal({
         {showCoordinated && (
           <Field label={t('users.coordinatedCountriesNation')} hint={t('users.coordinatedCountriesHint')}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {countries.map((c) => {
+              {sortCountries(countries).map((c) => {
                 const checked = coordinatedCountryIds.includes(c.id);
                 return (
                   <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
@@ -1132,7 +1133,7 @@ function EditModal({
                         )
                       }
                     />
-                    {c.name}
+                    {countryDisplayName(c)}
                   </label>
                 );
               })}

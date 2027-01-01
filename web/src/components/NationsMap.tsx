@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ComposableMap, Geographies, Geography, ZoomableGroup } from 'react-simple-maps';
 import type { Nation } from '../services/goalsApi';
 import { ALPHA2_TO_NUMERIC } from '../utils/isoNumeric';
+import { countryDisplayName, countrySearchText, sortCountries } from '../utils/countries';
 
 // world-atlas (countries-110m) : géométries dont l'id = code ISO numérique.
 const GEO_URL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json';
@@ -42,7 +43,8 @@ export function NationsMap({
   deadlinePast: boolean;
   onSelectCountry?: (countryId: string, name: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
   // Index par code numérique (correspondance avec les géométries).
   const byNumeric = useMemo(() => {
     const m = new Map<string, Nation>();
@@ -58,12 +60,12 @@ export function NationsMap({
   const lateNations = nations.filter((n) => n.late).sort((a, b) => a.submissionRate - b.submissionRate);
 
   const sortedNations = useMemo(
-    () => [...nations].sort((a, b) => a.name.localeCompare(b.name, 'fr')),
-    [nations],
+    () => sortCountries(nations, lang),
+    [nations, lang],
   );
   const q = filter.trim().toLowerCase();
   const filteredNations = q
-    ? sortedNations.filter((n) => n.name.toLowerCase().includes(q) || (n.code ?? '').toLowerCase().includes(q))
+    ? sortedNations.filter((n) => countrySearchText(n).toLowerCase().includes(q))
     : sortedNations;
 
   return (
@@ -138,7 +140,7 @@ export function NationsMap({
               zIndex: 50,
             }}
           >
-            <div style={{ fontWeight: 600 }}>{hover.nation.name}</div>
+            <div style={{ fontWeight: 600 }}>{countryDisplayName(hover.nation, lang)}</div>
             <div style={{ opacity: 0.85, marginTop: 2 }}>
               {/* RG-BQ-06 : maille PERSONNE — « 7/12 membres », plus « 7/12 assemblées ». */}
               {t('map.membersSubmittedPercent', {
@@ -218,7 +220,7 @@ export function NationsMap({
                   }}
                 />
                 <span style={{ flex: 1, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {n.name}
+                  {countryDisplayName(n, lang)}
                 </span>
                 {n.late && (
                   <span style={{ fontSize: 11, color: 'var(--err, #B23A2E)', flexShrink: 0 }}>{t('map.lateShort')}</span>
@@ -270,7 +272,7 @@ export function NationsMap({
                   color: 'var(--ink-700, #3A2F25)',
                 }}
               >
-                <strong>{n.name}</strong>
+                <strong>{countryDisplayName(n, lang)}</strong>
                 <span style={{ color: 'var(--err, #B23A2E)' }}>
                   {t('map.notSubmittedRatio', { late: n.lateMembers, total: n.totalMembers })}
                 </span>

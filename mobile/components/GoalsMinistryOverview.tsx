@@ -28,6 +28,7 @@ import {
   useLeadOfflineLine,
   useLeadResource,
 } from '@/services/offline/leadCache';
+import { continentDisplayName, countryDisplayName } from '@/utils/countries';
 
 /**
  * Lot V1 — vues ministère-large mobile : « Présentation générale » (LEADER, lecture) et
@@ -38,7 +39,7 @@ import {
  * année courante préchargée) ; hors ligne « Données du … », une année jamais consultée dit « Pas encore enregistré… ».
  */
 export default function GoalsMinistryOverview({ secretariat }: { secretariat: boolean }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { online } = useNetworkStatus();
   const pendingWrites = useOutbox().pending.length > 0;
   const goalRes = useOfflineResource<ActiveGoal>(GOALS_ACTIVE_RESOURCE, ({ timeout }) => getActiveGoal({ timeout }), {
@@ -166,8 +167,8 @@ export default function GoalsMinistryOverview({ secretariat }: { secretariat: bo
               {nations.map((n) => (
                 <View key={n.countryId} style={styles.nationRow}>
                   <Text style={styles.nationName}>
-                    {n.name}
-                    {n.continentName ? ` · ${n.continentName}` : ''}
+                    {countryDisplayName(n, language)}
+                    {n.continentName ? ` · ${continentDisplayName(n.continentName, language)}` : ''}
                   </Text>
                   {/* `submissionRate` est re-maillé PERSONNE côté serveur. */}
                   <Text style={[styles.ratio, n.late && { color: colors.clay }]}>

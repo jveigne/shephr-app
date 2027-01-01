@@ -26,6 +26,7 @@ import {
   typeLabel,
   type EventCountKey,
 } from '../utils/events';
+import { placeDisplayName } from '../utils/countries';
 
 // ---------------------------------------------------------------------------------------------
 //  Formulaire d'évènement (lot E8) — trois usages :
@@ -233,7 +234,7 @@ export function EventForm({
       : t('common.save');
 
   // « l'assemblée Bruxelles Midi », « la ville Bruxelles »… : article et niveau portés par l'i18n.
-  const scopeLabel = scope ? t(`events.levelOf.${scope.level}`, { name: scope.name }) : '';
+  const scopeLabel = scope ? t(`events.levelOf.${scope.level}`, { name: placeDisplayName(scope.level, scope.name) }) : '';
   const twoCols: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 };
 
   return (

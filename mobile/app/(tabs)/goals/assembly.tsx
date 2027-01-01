@@ -37,6 +37,7 @@ import {
   useLeadOfflineLine,
   useLeadResource,
 } from '@/services/offline/leadCache';
+import { countryOptions } from '@/utils/countries';
 
 /** Région « fictive » pour les villes sans région — voir le `NO_ZONE` de `app/structure.tsx`. */
 const NO_ZONE = '__no_zone__';
@@ -57,7 +58,7 @@ const NO_ZONE = '__no_zone__';
 export default function ChangeAssemblyScreen() {
   const insets = useSafeAreaInsets();
   const { me, refreshMe } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const contact = useContactSettings();
   const { online } = useNetworkStatus();
   const countriesRes = useLeadResource<CountrySummary[]>(
@@ -206,7 +207,7 @@ export default function ChangeAssemblyScreen() {
           <View style={{ marginTop: 16 }}>
             <SelectField
               label={t('join.pickNation')}
-              options={countries}
+              options={countryOptions(countries, language)}
               pick={countries.find((c) => c.id === countryId) ?? null}
               onChange={(c) => pickCountry(c.id)}
             />

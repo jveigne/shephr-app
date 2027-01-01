@@ -80,7 +80,7 @@ export function PrivacyPage() {
 
         <Section title={t('privacy.collectedTitle')}>
           <Para>{t('privacy.collectedIntro')}</Para>
-          <List items={tr('collected', ['account', 'org', 'goals', 'donations', 'memberCare', 'technical'])} />
+          <List items={tr('collected', ['account', 'org', 'goals', 'donations', 'giftAid', 'memberCare', 'technical'])} />
         </Section>
 
         {/* Point le plus scruté par Google : l'absence de pistage et de revente. */}

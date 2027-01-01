@@ -19,6 +19,7 @@ import {
 import { useToast } from '../components/Toast';
 import { useAuth } from '../hooks/useAuth';
 import { canManageZones, isSecretariat } from '../services/authApi';
+import { countryDisplayName, countrySearchText, sortCountries } from '../utils/countries';
 import {
   createZone,
   deleteZone,
@@ -86,7 +87,7 @@ export function ZonesPage() {
     const all = zonesQ.data ?? [];
     if (!search) return all;
     const q = search.toLowerCase();
-    return all.filter((z) => `${z.name} ${z.countryName}`.toLowerCase().includes(q));
+    return all.filter((z) => `${z.name} ${countrySearchText({ name: z.countryName, code: z.countryCode })}`.toLowerCase().includes(q));
   }, [zonesQ.data, search]);
 
   const countries = countriesQ.data ?? [];
@@ -98,7 +99,7 @@ export function ZonesPage() {
       label: t('zones.colCountry'),
       render: (z) => (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          {z.countryName}
+          {countryDisplayName({ name: z.countryName, code: z.countryCode })}
           <Badge tone="gray">{z.countryCode}</Badge>
         </span>
       ),
@@ -224,7 +225,7 @@ function ZoneFormModal({
 }: {
   open: boolean;
   onClose: () => void;
-  countries: { id: string; name: string; code: string }[];
+  countries: { id: string; name: string; nameEn?: string | null; code: string }[];
   zone?: ZoneResponse;
   submitting: boolean;
   onSubmit: (v: { countryId: string; name: string; description: string; active: boolean }) => void;
@@ -271,8 +272,8 @@ function ZoneFormModal({
         {!isEdit && (
           <Field label={t('common.country')}>
             <Select value={countryId} onChange={(e) => setCountryId(e.target.value)}>
-              {countries.map((c) => (
-                <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+              {sortCountries(countries).map((c) => (
+                <option key={c.id} value={c.id}>{countryDisplayName(c)} ({c.code})</option>
               ))}
             </Select>
           </Field>

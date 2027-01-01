@@ -10,7 +10,7 @@ import {
   type SendFailure,
 } from '@/services/offline/outbox';
 import { createLocalStore } from '@/services/offline/lotKit';
-import type { EventCreateRequest, EventDoneRequest, EventUpdateRequest } from '@/services/eventsApi';
+import type { EventCreateRequest, EventDoneRequest, EventUpdateRequest, OrgLevel } from '@/services/eventsApi';
 import { fmtDate, parseLocalDate } from '@/utils/format';
 import i18n from '@/utils/i18n/i18n';
 
@@ -40,6 +40,8 @@ export interface LocalEventCreate {
   typeName: string;
   typeNameEn: string | null;
   scopeName: string | null;
+  /** Niveau du nœud affiché, même quand la requête s'en remet au défaut du serveur (JP 30/12). */
+  scopeLevel?: OrgLevel;
   evangelism: boolean;
   queuedAt: string;
   changedAt: string;
@@ -195,6 +197,7 @@ export async function queueEventCreate(input: {
   typeName: string;
   typeNameEn: string | null;
   scopeName: string | null;
+  scopeLevel?: OrgLevel;
   evangelism: boolean;
 }): Promise<boolean> {
   if (!eventsStore.get().ownerId) return false;
@@ -213,6 +216,7 @@ export async function queueEventCreate(input: {
       typeName: input.typeName,
       typeNameEn: input.typeNameEn,
       scopeName: input.scopeName,
+      scopeLevel: input.scopeLevel,
       evangelism: input.evangelism,
       queuedAt: now,
       changedAt: now,

@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Alert, Platform, Linking } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Button from '@/components/Button';
+import GiftAidModal from '@/components/GiftAidModal';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
 import HandDivider from '@/components/HandDivider';
@@ -11,7 +12,10 @@ import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { canManageStructure, deleteMyAccount, roleLabel } from '@/services/authApi';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useGiftAid } from '@/hooks/useGiftAid';
+import { countryDisplayName } from '@/utils/countries';
 import { confirmDialog, notify } from '@/utils/dialogs';
+import { fmtDateLong } from '@/utils/format';
 import { contactMailto, contactWhatsapp, useContactSettings } from '@/services/contactApi';
 import { pendingWritesCount, purgeOfflineAccount } from '@/services/offline/session';
 
@@ -20,6 +24,9 @@ export default function ProfileScreen() {
   // Coordonnées d'assistance pilotées depuis le back-office.
   const contact = useContactSettings();
   const { language, setLanguage, t } = useLanguage();
+  // JP 30/12 (RG-RHO-32) : l'accord Gift Aid reste retirable ici, même si la fonction a été coupée depuis.
+  const { status: giftAid, reload: reloadGiftAid } = useGiftAid();
+  const [giftAidOpen, setGiftAidOpen] = useState(false);
 
   // D-OFF-10 (JP 27/10) : l'entrée « Mes factures » (plan 23/10 §6.2, lot ABO5) est retirée avec
   // l'écran — l'email avec le PDF suffit (D-ABO-08), l'historique reste sur le web « Mes
@@ -146,7 +153,7 @@ export default function ProfileScreen() {
               />
             ) : null}
             {me?.countryNames?.length ? (
-              <InfoRow icon="flag-outline" label={t('profile.countries')} value={me.countryNames.join(', ')} />
+              <InfoRow icon="flag-outline" label={t('profile.countries')} value={me.countryNames.map((name) => countryDisplayName({ name }, language)).join(', ')} />
             ) : null}
           </Card>
         </>
@@ -163,6 +170,22 @@ export default function ProfileScreen() {
           last
         />
       </Card>
+
+      {(giftAid?.active || giftAid?.declaration) && (
+        <Card style={{ paddingVertical: 0, marginTop: 12 }}>
+          <Row
+            icon="document-text-outline"
+            label="Gift Aid"
+            value={
+              giftAid.declaration
+                ? t('giftAid.activeSince', { date: fmtDateLong(new Date(giftAid.declaration.acceptedAt), language) })
+                : t('giftAid.add')
+            }
+            onPress={() => setGiftAidOpen(true)}
+            last
+          />
+        </Card>
+      )}
 
       {/* JP 29/12 (contrat 29_12_2026/02 §11.3) : administrateur de ville ou d'équipe — rien à administrer dans l'app. */}
       {(me?.delegations?.length ?? 0) > 0 && <Text style={styles.delegate}>{t('profile.delegateOnWeb')}</Text>}
@@ -253,6 +276,14 @@ export default function ProfileScreen() {
       </Card>
 
       <Text style={styles.version}>{t('profile.version')}</Text>
+      {giftAidOpen && giftAid && (
+        <GiftAidModal
+          status={giftAid}
+          onRefuse={() => setGiftAidOpen(false)}
+          onClose={() => setGiftAidOpen(false)}
+          onChanged={reloadGiftAid}
+        />
+      )}
     </ScreenShell>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './Icon';
 import { Picker } from './ui';
+import { countryDisplayName, countryOptions, countrySearchText } from '../utils/countries';
 import type {
   CountryResponse,
   LocalityResponse,
@@ -149,13 +150,13 @@ export function GeoPicker({
     let out: Row[];
     if (level === 'zone') {
       out = zones
-        .filter((z) => (!countryId || z.countryId === countryId) && keep(`${z.name} ${z.countryName}`))
+        .filter((z) => (!countryId || z.countryId === countryId) && keep(`${z.name} ${countrySearchText({ name: z.countryName, code: z.countryCode })}`))
         .map((z) => ({
           id: z.id,
           name: z.name,
-          sub: z.countryName,
+          sub: countryDisplayName({ name: z.countryName, code: z.countryCode }),
           meta: t('geoPicker.metaCities', { count: cityCountByZone.get(z.id) ?? 0 }),
-          sortKey: `${z.countryName} ${z.name}`,
+          sortKey: `${countryDisplayName({ name: z.countryName, code: z.countryCode })} ${z.name}`,
         }));
     } else if (level === 'city') {
       out = cities
@@ -208,7 +209,7 @@ export function GeoPicker({
     if (inRows) return null;
     if (level === 'zone') {
       const z = zoneById.get(value);
-      return z ? { id: z.id, name: z.name, sub: z.countryName, meta: '', sortKey: '' } : null;
+      return z ? { id: z.id, name: z.name, sub: countryDisplayName({ name: z.countryName, code: z.countryCode }), meta: '', sortKey: '' } : null;
     }
     if (level === 'city') {
       const c = cityById.get(value);
@@ -262,7 +263,7 @@ export function GeoPicker({
               setZoneId('');
               setCityId('');
             }}
-            options={countries.map((c) => ({ id: c.id, label: c.name }))}
+            options={countryOptions(countries)}
             placeholder={t('geoPicker.chooseNation')}
             searchPlaceholder={t('geoPicker.nation')}
           />

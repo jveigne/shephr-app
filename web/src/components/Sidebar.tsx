@@ -26,6 +26,7 @@ import { useTeachingMenu } from '../utils/teachingAccess';
 import { useOffersEnabled } from '../utils/offers';
 import { useOrganisationAccess } from '../utils/organisationAccess';
 import { listAssemblyLocalities, listStudyLocalities, listTeachingLocalities } from '../services/assemblyApi';
+import { countryDisplayName, sortCountries } from '../utils/countries';
 
 interface NavChild {
   id: string;
@@ -451,7 +452,7 @@ export function Sidebar() {
             ) : null}
             {me?.countryNames && me.countryNames.length > 0 ? (
               <div className="rl" style={{ opacity: 0.7 }}>
-                {t('sidebar.countriesLabel')} : {me.countryNames.join(', ')}
+                {t('sidebar.countriesLabel')} : {sortCountries(me.countryNames.map((name) => ({ name })), lang).map((c) => countryDisplayName(c, lang)).join(', ')}
               </div>
             ) : null}
             {me?.leaderName ? (

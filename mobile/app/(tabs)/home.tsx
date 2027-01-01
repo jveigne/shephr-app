@@ -10,7 +10,7 @@ import Amount from '@/components/Amount';
 import { colors, fonts, radii } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { canDeclareEvents, hasMemberGoals, isAttachedAccount, isMinistryWideGoals } from '@/services/authApi';
-import { getSummary, type CurrencyTotal, type DonationSummary } from '@/services/statsApi';
+import { getMySummary, type CurrencyTotal, type DonationSummary } from '@/services/statsApi';
 import { fmtAmount, monthLabel } from '@/utils/format';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useCityFollowUp } from '@/hooks/useCityFollowUp';
@@ -43,18 +43,18 @@ export default function HomeScreen() {
   // token) : le hook se réactive dès qu'il passe à vrai (module Dons non couvert : rien à charger).
   // `listDonations` n'est plus appelé ici depuis le retrait de « Dons récents » (15/09) :
   // l'accueil n'a plus besoin que du résumé du mois.
-  // D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — le résumé gardé (`lead.home.donations`, préchargé par `lead.pack`)
+  // D-HL-37 (JP 08/12, lot OFF-6) : LOCAL D'ABORD — le résumé gardé (`lead.home.donations.mine`, préchargé par `lead.pack`)
   // s'affiche tout de suite, relu au focus avec du réseau ; hors ligne « Données du … ».
   const summaryRes = useLeadResource<DonationSummary>(
     showDonations ? LEAD_HOME_DONATIONS : null,
-    ({ timeout }) => getSummary(undefined, undefined, { timeout }),
+    ({ timeout }) => getMySummary({ timeout }),
     { maxAgeMs: LEAD_AGE_MID },
   );
   const summary = summaryRes.data;
   // Défaut B (14/09) : `/donations/stats/summary` était réservé aux dirigeants ; le 403 était
   // avalé ici et le bloc affichait « 0 » à un fidèle qui avait pourtant déclaré. Depuis le lot
-  // T2 l'endpoint est ouvert à tout membre abonné, SCOPÉ SUR SES PROPRES DONS (périmètre de
-  // trésorerie s'il est trésorier). Un échec résiduel se dit désormais à l'écran.
+  // T2 l'endpoint est ouvert à tout membre abonné, SCOPÉ SUR SES PROPRES DONS — trésorier
+  // compris depuis le 30/12 (`mine=true`, RG-RHO-09). Un échec résiduel se dit désormais à l'écran.
   const summaryFailed = !summary && !!summaryRes.error && online;
   const summaryLine = useLeadOfflineLine(showDonations ? summaryRes : null);
   const load = summaryRes.refresh;

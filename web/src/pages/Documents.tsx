@@ -14,6 +14,7 @@ import {
 } from '../services/documentsApi';
 import { apiErrorInfo } from '../utils/documents';
 import { buildFolderTree, folderPath, type FolderNode, type FolderTree } from '../utils/documentFolders';
+import { placeDisplayName } from '../utils/countries';
 
 // ---------------------------------------------------------------------------------------------
 //  Espace Documents — D-DOC-14 levée (JP 27/10, D-WEB-03) : espace Documents sur le web.
@@ -105,7 +106,7 @@ export function DocumentsPage() {
   const scopeLabel = (d: DocumentListItem) => {
     if (d.scopeLevel === 'MINISTRY') return t('documents.space.wholeMinistry');
     if (d.scopeLevel === 'UNIT' && d.scopeId && d.scopeId === me?.goalUnitId) return t('documents.space.myAssembly');
-    return d.scopeName ?? t(`documents.scope.${d.scopeLevel}`);
+    return d.scopeName ? placeDisplayName(d.scopeLevel, d.scopeName) : t(`documents.scope.${d.scopeLevel}`);
   };
 
   const crumbs: ReactNode[] = [

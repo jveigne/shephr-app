@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, RefreshControl } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
@@ -8,7 +8,7 @@ import Label from '@/components/Label';
 import Amount from '@/components/Amount';
 import HandDivider from '@/components/HandDivider';
 import ErrorBanner from '@/components/ErrorBanner';
-import RelanceNonDeclarants from '@/components/RelanceNonDeclarants';
+import Button from '@/components/Button';
 import { colors, fonts } from '@/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -167,6 +167,17 @@ export default function TreasuryHomeScreen() {
         <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
       </Card>
 
+      {/* JP 30/12 : don d'une personne sans compte (contrat 30_12_2026/02 §4). La carte « Envoyer un rappel » est
+          retirée à la demande de JP ; la route serveur et les notifications automatiques restent. */}
+      <Button
+        label={t('guestGift.title')}
+        variant="soft"
+        onPress={() => router.push('/(tabs)/leader/guest' as Href)}
+        fullWidth
+        style={{ marginTop: 8 }}
+        iconLeft={<Ionicons name="person-add-outline" size={18} color={colors.mossDeep} />}
+      />
+
       {/* Lot T4 : cette carte ne porte PLUS de montant. `/stats/summary` renvoie au trésorier le
           total de son PÉRIMÈTRE : l'afficher sous l'étiquette « Vos dons » donnait un chiffre
           faux. Les déclarations personnelles se lisent dans l'onglet « Mes dons ». */}
@@ -285,13 +296,6 @@ export default function TreasuryHomeScreen() {
           );
         })}
       </View>
-
-      {/* Lot T11 (docs/notifications.md §2.3) — « Relancer les non-déclarants ». Le composant est
-          autonome : il charge lui-même les périmètres relançables de l'appelant et se masque seul
-          si l'appelant n'est trésorier de rien. Branché ici au lot de consolidation, comme prévu
-          par T10/T11 — sans ce rendu, la fonction existait côté serveur mais n'était atteignable
-          par aucun geste. */}
-      <RelanceNonDeclarants />
     </ScreenShell>
   );
 }

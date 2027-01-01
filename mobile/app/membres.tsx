@@ -56,6 +56,7 @@ import {
   useLeadOfflineLine,
   useLeadResource,
 } from '@/services/offline/leadCache';
+import { countryOptions } from '@/utils/countries';
 
 /**
  * Membres (Lot S1 — 21/07) : annuaire du périmètre de la personne connectée. La liste est SCOPÉE
@@ -70,7 +71,7 @@ import {
 export default function MembresScreen() {
   const insets = useSafeAreaInsets();
   const { me } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   // Plan FIN §5.3 bis (JP 06/11) : ouvert depuis le Suivi de la ville, l'écran part filtré sur la ville.
   const params = useLocalSearchParams<{ cityId?: string; cityName?: string }>();
   const [presetCity, setPresetCity] = useState<{ id: string; name: string } | null>(() =>
@@ -246,7 +247,7 @@ export default function MembresScreen() {
         <View style={{ opacity: search ? 0.45 : 1 }} pointerEvents={search ? 'none' : 'auto'}>
           <SelectField
             label={t('join.pickNation')}
-            options={context.nations}
+            options={countryOptions(context.nations, language)}
             pick={nation}
             onChange={(n) => { clearPresetCity(); setNation(n); setRegion(null); setCity(null); }}
           />

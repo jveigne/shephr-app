@@ -43,6 +43,7 @@ import {
   type JoinRequestResponse,
   type JoinRequestedRole,
 } from '@/services/joinRequestsApi';
+import { countryDisplayName, countryOptions } from '@/utils/countries';
 
 type Mode = 'search' | 'create' | 'code' | 'pending';
 
@@ -67,7 +68,7 @@ const RESULT_CAP = 50;
  */
 export default function JoinScreen() {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   // Coordonnées d'aide (pays / région / ville manquants) — pilotées depuis le back-office.
   const contact = useContactSettings();
   const { refreshMe } = useAuth();
@@ -515,7 +516,7 @@ export default function JoinScreen() {
             </Text>
             <Text style={styles.subtitle}>
               {roleTarget
-                ? `${roleTarget.cityName} · ${roleTarget.regionName} · ${roleTarget.nationName}`
+                ? `${roleTarget.cityName} · ${roleTarget.regionName} · ${countryDisplayName({ name: roleTarget.nationName }, language)}`
                 : ''}
             </Text>
             <Label style={{ marginTop: 16, marginBottom: 8 }}>{t('join.confirmJoinHint')}</Label>
@@ -667,13 +668,13 @@ function AssemblyRow({
   assembly: AssemblySearchResult;
   onPress: () => void;
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   return (
     <Card onPress={onPress} style={styles.resultCard}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.resultName} numberOfLines={1}>{assembly.name}</Text>
         <Text style={styles.resultMeta} numberOfLines={1}>
-          {assembly.cityName} · {assembly.regionName} · {assembly.nationName}
+          {assembly.cityName} · {assembly.regionName} · {countryDisplayName({ name: assembly.nationName }, language)}
         </Text>
         {assembly.hasLeader && (
           <Text style={styles.leaderTag}>
@@ -706,14 +707,14 @@ function PlaceDrill({
   onRegion: (r: RequestNodeOption | null) => void;
   onCity: (c: RequestNodeOption | null) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const regions = nation ? context.regions.filter((r) => r.parentId === nation.id) : [];
   const cities = region ? context.cities.filter((c) => c.parentId === region.id) : [];
   return (
     <View style={{ marginTop: 4 }}>
       <SelectField
         label={t('join.pickNation')}
-        options={context.nations}
+        options={countryOptions(context.nations, language)}
         pick={nation}
         onChange={onNation}
       />

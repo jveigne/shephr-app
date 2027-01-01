@@ -17,6 +17,7 @@ import Card from '@/components/Card';
 import Label from '@/components/Label';
 import Button from '@/components/Button';
 import { colors, fonts } from '@/theme';
+import { nodeDisplayName } from '@/utils/countries';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { canManageUsers, isAssemblyLeaderOnly, isSecretariat } from '@/services/authApi';
@@ -237,12 +238,15 @@ const STATUS_META: Record<StructureRequestStatus, { color: string; icon: keyof t
 };
 
 function RequestRow({ request, onCancel }: { request: StructureRequestResponse; onCancel: () => void }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const meta = STATUS_META[request.status];
-  const parentLabel = request.parentName
+  // Le parent d'une région est une nation : nom dans la langue affichée (JP 30/12).
+  const parentName = request.parentName
+    && nodeDisplayName(request.type === 'REGION' ? 'COUNTRY' : '', request.parentName, language);
+  const parentLabel = parentName
     ? request.parentPending
-      ? t('requests.parentPendingInline', { name: request.parentName })
-      : request.parentName
+      ? t('requests.parentPendingInline', { name: parentName })
+      : parentName
     : '';
   return (
     <Card style={styles.itemCard}>

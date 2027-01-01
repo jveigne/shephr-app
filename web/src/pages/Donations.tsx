@@ -140,8 +140,13 @@ export function DonationsPage() {
       label: t('donations.unit'),
       render: (r) => r.unitName ?? <span className="muted">—</span>,
     },
-    { label: t('donations.member'), render: (r) => r.userFullName },
+    { label: t('donations.member'), render: (r) => <DonorName donation={r} /> },
     { label: t('donations.category'), render: (r) => <Badge tone="gray">{t(categoryKey(r.category))}</Badge> },
+    {
+      label: t('donations.paymentMethod'),
+      render: (r) =>
+        r.paymentMethod ? t(`donations.paymentMethods.${r.paymentMethod}`) : <span className="muted">—</span>,
+    },
     {
       label: t('common.amount'),
       cellClass: 'num right',
@@ -355,10 +360,14 @@ export function DonationsPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14 }}>
               <DetailRow label={t('donations.drawerDate')} value={fmtDateShort(drawer.donationDate)} />
               <DetailRow label={t('donations.drawerCurrency')} value={drawer.currency} />
-              <DetailRow label={t('donations.drawerMember')} value={drawer.userFullName} />
+              <DetailRow label={t('donations.drawerMember')} value={<DonorName donation={drawer} />} />
               <DetailRow
                 label={t('donations.drawerCreatedAt')}
                 value={new Date(drawer.createdAt).toLocaleString('fr-FR')}
+              />
+              <DetailRow
+                label={t('donations.paymentMethod')}
+                value={drawer.paymentMethod ? t(`donations.paymentMethods.${drawer.paymentMethod}`) : t('donations.paymentNotSpecified')}
               />
               <DetailRow label={t('donations.drawerUnit')} value={drawer.unitName ?? '—'} full />
               {drawer.note && <DetailRow label={t('donations.drawerNote')} value={drawer.note} full />}
@@ -381,6 +390,17 @@ export function DonationsPage() {
         )}
       </Drawer>
     </>
+  );
+}
+
+/** Nom du donateur ; un don d'invité (sans compte) porte la marque « Invité ». */
+function DonorName({ donation }: { donation: DonationResponse }) {
+  const { t } = useTranslation();
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      {donation.userFullName}
+      {donation.guest && <Badge tone="earth">{t('donations.guest')}</Badge>}
+    </span>
   );
 }
 

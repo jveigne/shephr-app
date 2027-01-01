@@ -29,6 +29,7 @@ import {
 } from '@/services/sessionCache';
 import { resetDonationCategoriesCache } from '@/hooks/useDonationCategories';
 import { isOnline } from '@/services/eventQueue';
+import { purgeExportFiles } from '@/services/exportFiles';
 import { claimOffline, notifyLogin, purgeOfflineOnLogout, releaseOffline } from '@/services/offline/session';
 import {
   confirmFederatedLink as confirmFederatedLinkRequest,
@@ -238,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [userId, sessionToken]);
 
   useEffect(() => {
+    purgeExportFiles();
     (async () => {
       const token = await getAuthToken();
       if (!token) {
@@ -360,6 +362,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     releaseOffline();
     const leaving = userIdRef.current;
     if (leaving) await purgeOfflineOnLogout(leaving);
+    purgeExportFiles(); // exports de dons et Gift Aid : noms et adresses (JP 30/12)
     await Promise.all([setAuthToken(null), clearCachedSession()]);
     setMeStale(false);
     setState({ ready: true, token: null, user: null, me: null });

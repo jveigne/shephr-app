@@ -14,6 +14,7 @@ import Button from '@/components/Button';
 import { colors, fonts } from '@/theme';
 import {
   downloadExport,
+  downloadGiftAidExport,
   getByCategory,
   getByMonth,
   getByUnit,
@@ -25,7 +26,9 @@ import {
 import type { DeclarationStatus } from '@/services/donationApi';
 import { donationCategoryMeta } from '@/constants/categories';
 import { useDonationCategories } from '@/hooks/useDonationCategories';
+import { useGiftAid } from '@/hooks/useGiftAid';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { countryOptions } from '@/utils/countries';
 import { notify } from '@/utils/dialogs';
 import { currencySymbol, fmtAmount, monthLabel } from '@/utils/format';
 import { sumByCurrency } from '@/utils/currencyTotals';
@@ -55,7 +58,7 @@ const STATUS_FILTERS: StatusFilter[] = ['ALL', 'DECLARE', 'VERIFIE'];
  * fois — additionner £, € et $ sur un même axe n'aurait aucun sens.
  */
 export default function StatsScreen() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   // Lot T5 — la légende nomme les rubriques d'après le référentiel du ministère ; l'apparence
   // (ton du secteur) reste locale, via `donationCategoryMeta`.
   const { labelOf } = useDonationCategories();
@@ -76,7 +79,10 @@ export default function StatsScreen() {
   // être appelée nulle part. Le voici, branché sur la période et le statut DÉJÀ à l'écran —
   // on exporte ce qu'on regarde, il n'y a pas un deuxième jeu de filtres à tenir à jour.
   const [exportOpen, setExportOpen] = useState(false);
-  const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [exporting, setExporting] = useState<ExportFormat | 'giftAid' | null>(null);
+  // JP 30/12 (contrat 30_12_2026/02 §5.5) : pays réclamables de ce trésorier ; vide ailleurs, l'export ne s'affiche pas.
+  const { status: giftAid } = useGiftAid();
+  const giftAidCountries = countryOptions(giftAid?.exportCountries ?? [], language);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -128,13 +134,15 @@ export default function StatsScreen() {
     return { from: iso(first), to: iso(now) };
   }, [windowSize]);
 
-  const runExport = async (format: ExportFormat) => {
-    setExporting(format);
+  const runExport = (format: ExportFormat) =>
+    download(format, () =>
+      downloadExport(format, { ...exportRange, status: status === 'ALL' ? undefined : status }),
+    );
+
+  const download = async (kind: ExportFormat | 'giftAid', run: () => Promise<void>) => {
+    setExporting(kind);
     try {
-      await downloadExport(format, {
-        ...exportRange,
-        status: status === 'ALL' ? undefined : status,
-      });
+      await run();
       setExportOpen(false);
     } catch (e: any) {
       // `SHARING_UNAVAILABLE` : l'appareil n'offre pas de feuille de partage (rare, le fichier
@@ -333,6 +341,32 @@ export default function StatsScreen() {
                 onPress={() => runExport(f)}
               />
             ))}
+            {giftAidCountries.length > 0 && (
+              <View style={styles.giftAidExport}>
+                <Text style={styles.exportHint}>{t('giftAid.exportHint')}</Text>
+                {giftAidCountries.length > 1 && (
+                  <Text style={styles.exportHint}>{t('giftAid.exportPickCountry')}</Text>
+                )}
+                {giftAidCountries.map((c) => (
+                  <Button
+                    key={c.id}
+                    label={
+                      giftAidCountries.length > 1
+                        ? `${t('giftAid.exportButton')} · ${c.name}`
+                        : t('giftAid.exportButton')
+                    }
+                    variant="soft"
+                    fullWidth
+                    loading={exporting === 'giftAid'}
+                    disabled={exporting !== null}
+                    style={{ marginTop: 10 }}
+                    onPress={() =>
+                      void download('giftAid', () => downloadGiftAidExport({ ...exportRange, countryId: c.id }))
+                    }
+                  />
+                ))}
+              </View>
+            )}
             <Pressable
               onPress={() => setExportOpen(false)}
               style={{ marginTop: 14, alignItems: 'center' }}
@@ -465,6 +499,7 @@ function Donut({ segments, size = 120 }: { segments: { key: string; pct: number 
 }
 
 const styles = StyleSheet.create({
+  giftAidExport: { marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.hair, gap: 4 },
   exportBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(20,18,14,0.55)',

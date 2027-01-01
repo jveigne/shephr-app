@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { goBack } from '@/utils/navigation';
@@ -8,6 +8,7 @@ import ScreenShell from '@/components/ScreenShell';
 import Card from '@/components/Card';
 import Label from '@/components/Label';
 import Button from '@/components/Button';
+import GiftAidModal from '@/components/GiftAidModal';
 import HandDivider from '@/components/HandDivider';
 import DeclarationForm, {
   draftLinesToRequest,
@@ -18,7 +19,10 @@ import DeclarationForm, {
 } from '@/components/DeclarationForm';
 import { colors, fonts } from '@/theme';
 import { useDonationCategories } from '@/hooks/useDonationCategories';
-import { createDeclaration, type DeclarationResponse } from '@/services/donationApi';
+import { useGiftAid } from '@/hooks/useGiftAid';
+import { useAuth } from '@/contexts/AuthContext';
+import { createDeclaration, type DeclarationResponse, type PaymentMethod } from '@/services/donationApi';
+import { mayPromptGiftAid, rememberGiftAidRefusal } from '@/services/giftAidApi';
 import { fmtAmount, fmtDateLong, parseLocalDate, toLocalDate } from '@/utils/format';
 import { notify } from '@/utils/dialogs';
 import { declarationErrorMessage } from '@/utils/donationErrors';
@@ -32,9 +36,9 @@ import { useLanguage } from '@/contexts/LanguageContext';
  * Sans ce regroupement, le trésorier voit deux lignes de 200 et 100 là où il a constaté UN
  * versement de 300, et ne peut pas les rapprocher (§9 de docs/donations-etat-des-lieux.md).
  *
- * <p>Rien de bancaire, aucun moyen de versement, aucune référence (D0-10) : le module est 100 %
- * déclaratif. La « référence CMCI-xxxx » fabriquée côté client a disparu au lot T1 (défaut G) —
- * ne pas la réintroduire sous une autre forme.
+ * <p>Rien de bancaire, aucune référence, aucun encaissement : le module est 100 % déclaratif. Mode de paiement, sujets
+ * de prière et Gift Aid (JP 30/12, contrat 30_12_2026/02 §8.1) sont facultatifs et ne bloquent jamais l'envoi. La
+ * « référence CMCI-xxxx » fabriquée côté client a disparu au lot T1 (défaut G) — ne pas la réintroduire.
  */
 /**
  * Fermeture de la modale de déclaration — la garde contre la croix morte vit dans
@@ -47,7 +51,8 @@ const dismiss = () => goBack();
 
 export default function DeclareScreen() {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const { me } = useAuth();
 
   const [currency, setCurrency] = useState('GBP');
   // Défaut F (14/09) : la date était figée — on ne pouvait déclarer qu'aujourd'hui. Elle est
@@ -56,8 +61,31 @@ export default function DeclareScreen() {
   // Vide au départ : depuis le 15/09 la ventilation est une GRILLE FIXE, `DeclarationForm` la
   // remplit avec une ligne par rubrique dès que le référentiel arrive (`syncLinesToCategories`).
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(null);
+  const [prayerTopics, setPrayerTopics] = useState('');
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState<DeclarationResponse | null>(null);
+
+  const { status: giftAid, reload: reloadGiftAid } = useGiftAid();
+  const [giftAidOpen, setGiftAidOpen] = useState(false);
+  const [giftAidRefused, setGiftAidRefused] = useState(false);
+  const userId = me?.id ?? null;
+  const proposable = !!giftAid?.active && !giftAid.declaration;
+  // RG-RHO-32 : la fenêtre s'ouvre seule à l'arrivée, une seule fois, et pas dans les 30 jours d'un « Pas maintenant ».
+  // Le PREMIER statut reçu décide, proposable ou non : sinon un retrait fait ici la rouvrirait aussitôt.
+  const prompted = useRef(false);
+  useEffect(() => {
+    if (!giftAid || !userId || prompted.current) return;
+    prompted.current = true;
+    if (!proposable) return;
+    void mayPromptGiftAid(userId).then((may) => may && setGiftAidOpen(true));
+  }, [giftAid, proposable, userId]);
+
+  const refuseGiftAid = () => {
+    setGiftAidOpen(false);
+    setGiftAidRefused(true);
+    if (userId) void rememberGiftAidRefusal(userId);
+  };
 
   const onSubmit = async () => {
     const problem = firstDraftError(lines);
@@ -79,6 +107,8 @@ export default function DeclareScreen() {
         currency,
         declaredTotal: round2(draftTotal(lines)),
         lines: draftLinesToRequest(lines),
+        ...(paymentMethod ? { paymentMethod } : {}),
+        ...(prayerTopics.trim() ? { prayerTopics: prayerTopics.trim() } : {}),
       });
       setDone(declaration);
     } catch (e: any) {
@@ -92,16 +122,22 @@ export default function DeclareScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      // iOS : la liste s'ajuste seule et amène le champ touché au-dessus du clavier ; Android : l'écran rétrécit.
+      behavior="padding"
+      enabled={Platform.OS === 'android'}
       style={{ flex: 1 }}
     >
-      <ScreenShell withTabBar={false} paddingTop={insets.top ? 4 : 16}>
+      <ScreenShell withTabBar={false} paddingTop={insets.top ? 4 : 16} automaticallyAdjustKeyboardInsets>
         <View style={styles.headerRow}>
           <Pressable onPress={dismiss} hitSlop={10}>
             <Ionicons name="close" size={26} color={colors.ink2} />
           </Pressable>
         </View>
         <Text style={styles.title}>{t('declare.title')}</Text>
+        <View style={styles.scripture}>
+          <Text style={styles.scriptureText}>{t('declare.scripture')}</Text>
+          <Text style={styles.scriptureRef}>{t('declare.scriptureRef')}</Text>
+        </View>
         <Text style={styles.intro}>{t('declare.intro')}</Text>
 
         <DeclarationForm
@@ -111,7 +147,32 @@ export default function DeclareScreen() {
           onCurrencyChange={setCurrency}
           lines={lines}
           onLinesChange={setLines}
+          paymentMethod={paymentMethod}
+          onPaymentMethodChange={setPaymentMethod}
+          prayerTopics={prayerTopics}
+          onPrayerTopicsChange={setPrayerTopics}
         />
+
+        {giftAid?.active && (
+          <View style={{ marginTop: 22 }}>
+            <Card onPress={() => setGiftAidOpen(true)} style={styles.giftAid}>
+              <Ionicons
+                name={giftAid.declaration ? 'checkmark-circle' : 'add-circle-outline'}
+                size={20}
+                color={colors.moss}
+              />
+              <Text style={styles.giftAidText}>
+                {giftAid.declaration
+                  ? t('giftAid.activeSince', { date: fmtDateLong(new Date(giftAid.declaration.acceptedAt), language) })
+                  : t('giftAid.add')}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
+            </Card>
+            {giftAidRefused && !giftAid.declaration && (
+              <Text style={styles.giftAidHint}>{t('giftAid.refusedHint')}</Text>
+            )}
+          </View>
+        )}
 
         <Button
           label={t('declare.submit')}
@@ -125,12 +186,20 @@ export default function DeclareScreen() {
 
         <Text style={styles.footnote}>{t('declare.footnote')}</Text>
       </ScreenShell>
+      {giftAidOpen && giftAid && (
+        <GiftAidModal
+          status={giftAid}
+          onRefuse={refuseGiftAid}
+          onClose={() => setGiftAidOpen(false)}
+          onChanged={reloadGiftAid}
+        />
+      )}
     </KeyboardAvoidingView>
   );
 }
 
 function SuccessScreen({ declaration }: { declaration: DeclarationResponse }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { labelOf, metaOf } = useDonationCategories();
 
   return (
@@ -157,7 +226,7 @@ function SuccessScreen({ declaration }: { declaration: DeclarationResponse }) {
         <View style={styles.recRow}>
           <Text style={styles.recLabel}>{t('detail.date')}</Text>
           <Text style={styles.recValue}>
-            {fmtDateLong(parseLocalDate(declaration.donationDate))}
+            {fmtDateLong(parseLocalDate(declaration.donationDate), language)}
           </Text>
         </View>
 
@@ -214,6 +283,23 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     maxWidth: 320,
   },
+  scripture: {
+    marginTop: 14,
+    paddingLeft: 14,
+    borderLeftWidth: 2,
+    borderLeftColor: colors.earth,
+  },
+  scriptureText: {
+    fontFamily: fonts.serif,
+    fontSize: 14,
+    lineHeight: 21,
+    fontStyle: 'italic',
+    color: colors.mossSoft,
+  },
+  scriptureRef: { fontFamily: fonts.sans, fontSize: 12, color: colors.ink3, marginTop: 6 },
+  giftAid: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14 },
+  giftAidText: { flex: 1, fontFamily: fonts.sans, fontSize: 14.5, fontWeight: '600', color: colors.ink },
+  giftAidHint: { fontFamily: fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.ink3, marginTop: 8 },
   footnote: {
     textAlign: 'center',
     marginTop: 14,

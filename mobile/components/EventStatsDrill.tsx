@@ -24,6 +24,7 @@ import { eventActionMessage, eventErrorCode } from '@/utils/eventErrors';
 import { counterParts, fmtMonth, isEnglishLang, typeLabel } from '@/utils/events';
 import { notify } from '@/utils/dialogs';
 import type { Translate } from '@/utils/meetingReport';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * Lot E7 (plan 14/10, §6.3) — STATISTIQUES D'ÉVANGÉLISATION avec descente Nation → Région →
@@ -66,8 +67,9 @@ const LEVEL_ICON: Record<StatsLevel, React.ComponentProps<typeof Ionicons>['name
 };
 
 /** Nom affiché d'une racine (le ministère n'a pas de nom de nœud). */
-function scopeName(s: StatsScope, t: Translate): string {
-  return s.level === 'MINISTRY' ? t('events.stats.ministry') : s.name ?? t(`events.levels.${s.level}`);
+function scopeName(s: StatsScope, t: Translate, language: string): string {
+  if (s.level === 'MINISTRY') return t('events.stats.ministry');
+  return s.name ? nodeDisplayName(s.level, s.name, language) : t(`events.levels.${s.level}`);
 }
 
 /**
@@ -96,7 +98,7 @@ export default function EventStatsDrill({
    */
   root?: { level: OrgLevel; id: string };
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [path, setPath] = useState<DrillStep[]>([]);
   const current = path.length > 0 ? path[path.length - 1] : null;
   const [stats, setStats] = useState<EventStatsResponse | null>(null);
@@ -216,8 +218,8 @@ export default function EventStatsDrill({
     return <ErrorBanner message={error?.message ?? t('events.errors.generic')} onRetry={retry} />;
   }
 
-  const rootName = scopeName(root, t);
-  const here = current ? current.name : rootName;
+  const rootName = scopeName(root, t, language);
+  const here = current ? nodeDisplayName(current.level, current.name, language) : rootName;
   // Pendant un chargement, le niveau précédent reste affiché, estompé ; après un échec, on
   // n'affiche plus que des chiffres qui sont bien ceux du niveau demandé.
   const matches =
@@ -242,10 +244,10 @@ export default function EventStatsDrill({
           <View key={`${step.level}:${step.id}`} style={styles.crumbItem}>
             <Ionicons name="chevron-forward" size={12} color={colors.ink3} />
             {i === path.length - 1 ? (
-              <Text style={styles.crumbOn}>{step.name}</Text>
+              <Text style={styles.crumbOn}>{nodeDisplayName(step.level, step.name, language)}</Text>
             ) : (
               <Pressable onPress={() => setPath(path.slice(0, i + 1))} hitSlop={6}>
-                <Text style={styles.crumb}>{step.name}</Text>
+                <Text style={styles.crumb}>{nodeDisplayName(step.level, step.name, language)}</Text>
               </Pressable>
             )}
           </View>
@@ -337,7 +339,7 @@ function StatsBody({
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.childName} numberOfLines={2}>
-                      {c.name ?? t(`events.levels.${c.level}`)}
+                      {c.name ? nodeDisplayName(c.level, c.name, language) : t(`events.levels.${c.level}`)}
                     </Text>
                     {!homogeneous && <Text style={styles.childMeta}>{t(`events.levels.${c.level}`)}</Text>}
                   </View>

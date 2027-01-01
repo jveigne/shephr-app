@@ -20,6 +20,7 @@ import {
   type ReminderScope,
   type ReminderScopeOption,
 } from '@/services/goalsApi';
+import { nodeDisplayName } from '@/utils/countries';
 
 /**
  * « Relancer » — rappel GROUPÉ des personnes qui n'ont pas soumis (lot G3, cadrage JP 14/09,
@@ -40,7 +41,7 @@ import {
  * « Mes disciples » : la relance de masse ministère-large n'est pas tranchée (Q3 du cadrage).
  */
 export default function RemindScreen() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   // D-HL-24 / RG-HL-47 (JP 07/12, cas G8) : relance groupée EN LIGNE seulement — grisée hors ligne.
   const { online } = useNetworkStatus();
   const [options, setOptions] = useState<ReminderScopeOption[]>([]);
@@ -86,6 +87,8 @@ export default function RemindScreen() {
 
   const scopeLabel = (scope: ReminderScope) =>
     t(`goals.remind.scope.${scope}`);
+  const nodeName = (scope: ReminderScope, name: string | null) =>
+    name ? nodeDisplayName(scope, name, language) : scopeLabel(scope);
 
   const send = async () => {
     if (!current) return;
@@ -93,7 +96,7 @@ export default function RemindScreen() {
       t('goals.remind.confirmTitle'),
       t('goals.remind.confirmBody', {
         count: current.pending,
-        scope: current.name ?? scopeLabel(current.scope),
+        scope: nodeName(current.scope, current.name),
       }),
       t('goals.remind.confirmCta'),
     );
@@ -135,7 +138,7 @@ export default function RemindScreen() {
           </View>
           <Text style={styles.successTitle}>{t('goals.remind.doneTitle')}</Text>
           <Text style={styles.successHint}>
-            {done.scopeName ?? scopeLabel(done.scope)}
+            {nodeName(done.scope, done.scopeName)}
           </Text>
         </View>
 
@@ -215,7 +218,7 @@ export default function RemindScreen() {
                   <ScopeRow
                     key={keyOf(option)}
                     option={option}
-                    label={option.name ?? scopeLabel(option.scope)}
+                    label={nodeName(option.scope, option.name)}
                     caption={scopeLabel(option.scope)}
                     selected={selected === keyOf(option)}
                     onPress={() => setSelected(keyOf(option))}
